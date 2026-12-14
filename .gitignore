@@ -1,0 +1,17 @@
+node_modules
+dist
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+# never commit real financial data or raw downloads
+*.db
+*.sqlite
+pipeline/**/raw/
+exports/
+# tooling output
+.lighthouseci/
+playwright-report/
+test-results/
+.wrangler/
