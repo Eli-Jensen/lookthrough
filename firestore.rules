@@ -1,0 +1,69 @@
+rules_version = '2';
+
+// lookthrough stores ONLY ciphertext. These rules make sure that:
+//  - each user can touch only users/{their uid}/...
+//  - documents have exactly the encrypted shape (no stray plaintext fields)
+//  - the vault record can't be swapped for a different vault (vaultId is immutable)
+//  - sizes stay small (free-tier guardrail, and nothing huge gets parked here)
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    // base64url without padding
+    function isB64u(s, minLen, maxLen) {
+      return s is string && s.size() >= minLen && s.size() <= maxLen && s.matches('^[A-Za-z0-9_-]*$');
+    }
+
+    // An AES-256-GCM document: header + 12-byte IV (16 chars) + ciphertext (≥16-byte tag).
+    function isEncryptedDoc(d) {
+      return d.keys().hasOnly(['v', 'alg', 'kdf', 'iv', 'ct'])
+        && d.keys().hasAll(['v', 'alg', 'kdf', 'iv', 'ct'])
+        && d.v == 1 && d.alg == 'A256GCM' && d.kdf == 'HKDF-SHA256'
+        && d.iv is string && d.iv.size() == 16 && isB64u(d.iv, 16, 16)
+        && isB64u(d.ct, 22, 700000);
+    }
+
+    function isWrap(w) {
+      return w.keys().hasOnly(['alg', 'iv', 'ct', 'kdf', 'salt'])
+        && w.alg == 'A256GCM' && isB64u(w.iv, 16, 16) && isB64u(w.ct, 64, 64);
+    }
+
+    function isVault(r) {
+      return r.keys().hasOnly(['v', 'vaultId', 'kdf', 'wraps', 'createdAt'])
+        && r.keys().hasAll(['v', 'vaultId', 'kdf', 'wraps', 'createdAt'])
+        && r.v == 1
+        && isB64u(r.vaultId, 22, 22)
+        && r.kdf.keys().hasOnly(['alg', 'v', 'm', 't', 'p', 'salt'])
+        && r.kdf.alg == 'argon2id' && r.kdf.v == 19
+        && r.kdf.m is int && r.kdf.m >= 19456 && r.kdf.m <= 1048576
+        && r.kdf.t is int && r.kdf.t >= 2 && r.kdf.t <= 20
+        && r.kdf.p is int && r.kdf.p >= 1 && r.kdf.p <= 4
+        && isB64u(r.kdf.salt, 22, 22)
+        && r.wraps.keys().hasOnly(['passphrase', 'recovery'])
+        && isWrap(r.wraps.passphrase) && isWrap(r.wraps.recovery)
+        && r.wraps.recovery.kdf == 'HKDF-SHA256' && isB64u(r.wraps.recovery.salt, 43, 43)
+        && r.createdAt is string && r.createdAt.size() <= 40;
+    }
+
+    match /users/{uid}/meta/vault {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isVault(request.resource.data);
+      allow update: if isOwner(uid) && isVault(request.resource.data)
+        && request.resource.data.vaultId == resource.data.vaultId;
+      allow delete: if isOwner(uid);
+    }
+
+    match /users/{uid}/{coll}/{id} {
+      allow read: if isOwner(uid) && coll in ['data', 'snapshots'];
+      allow create, update: if isOwner(uid) && coll in ['data', 'snapshots']
+        && id.matches('^[A-Za-z0-9_-]{1,64}$')
+        && isEncryptedDoc(request.resource.data);
+      allow delete: if isOwner(uid) && coll in ['data', 'snapshots'];
+    }
+
+    // Everything else is closed.
+  }
+}

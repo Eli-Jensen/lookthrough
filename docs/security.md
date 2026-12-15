@@ -68,10 +68,30 @@ Why WASM Argon2 rather than pure JS: attackers run native code. noble's README s
 
 **Still to measure:** a mid-range phone, especially iOS Safari, where large WASM memory allocations can fail. Run `bun scripts/bench/serve.ts --lan` and open the printed address on the phone (same Wi-Fi). If a mid-range phone does 128 MiB / t=3 in under about 1.5 s without errors, raise the default; otherwise keep 64 MiB / t=3. Unlock happens once per session, so about 1 s is acceptable.
 
+## Storage and access rules (M1)
+
+- Firestore holds `users/{uid}/meta/vault` (salts, KDF params, wrapped keys) and `users/{uid}/{data|snapshots}/{id}` (AES-256-GCM documents). Each document's path is bound into its AAD, so documents can't be swapped.
+- [`firestore.rules`](../firestore.rules): owner-only; every other path is closed. Writes must be **exactly** the encrypted shape (`v, alg, kdf, iv, ct` with fixed values and base64url checks), so plaintext fields are rejected. Ciphertext is capped near 512 KiB. The vault's `vaultId` is immutable, and Argon2 params below the OWASP floor are rejected server-side too.
+- Tests: `tests/emulator/firestore.rules.test.ts` covers cross-user reads/writes/lists/deletes, plaintext injection, bad IDs, size cap, weak KDF params and vault swaps. It also signs in through the Auth emulator, writes through the real client and reads the result back with rules disabled, asserting no plaintext (email, values, passphrase). `e2e/vault.spec.ts` does the same through the UI.
+- Guest mode uses the same vault format in IndexedDB, so moving a guest vault into an account copies ciphertext without decrypting it.
+
+## Browser hardening (M1)
+
+Headers come from [`scripts/write-headers.ts`](../scripts/write-headers.ts) (Cloudflare Pages `_headers`). The e2e server applies the same headers, so tests run under the real policy and fail on any CSP violation.
+
+- **CSP:** `default-src 'none'`; scripts from self plus Google's sign-in helper only; `'wasm-unsafe-eval'` for Argon2 (WebAssembly compile, not JS `eval`); no inline script or style; `connect-src` limited to Firebase Auth/Firestore and our API; `frame-ancestors 'none'`, `base-uri 'none'`, `object-src 'none'`, `form-action 'self'`.
+- **Trusted Types** enforced (`require-trusted-types-for 'script'`). Svelte's policy wraps compiler templates; `{@html}` is banned by lint (`scripts/check-no-raw-html.ts`). Policy names aren't pinned yet: Google's sign-in loader creates `gapi#gapi` and `goog#html` depending on path. Pin them after testing the production sign-in path.
+- Google's loader also sends `apis.google.com/js/gen_204` usage pings. `connect-src` blocks them on purpose; sign-in works without them.
+- `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `COOP: same-origin-allow-popups` (needed for the sign-in popup), `CORP: same-origin`, HSTS, and a restrictive `Permissions-Policy`.
+- **Session:** the data key lives only in memory. The vault auto-locks after 15 minutes of no input and on sign-out. The recovery-key screen blocks navigation away until the user confirms they saved it.
+- **Passphrase:** at least 12 characters and zxcvbn score ≥ 3 (dictionaries lazy-loaded). Autocomplete is set so password managers can generate and save it.
+- **API Worker:** refuses foreign `Origin`s, has no logs (`observability.enabled = false`), sends `no-store`, and never returns internal error text.
+
 ## Open items (later milestones)
 
-- Strict CSP + SRI + Trusted Types (M1); passphrase strength meter (zxcvbn ≥ 3) and diceware suggestion (M1).
-- Firestore rules tests (owner-only, size caps) and the "server sees only ciphertext" e2e test (M1).
-- Relay: endpoint allowlist, logs off, Miniflare test asserting nothing is persisted (M2).
+- Pin Trusted Types policy names and confirm the CSP against the production Google sign-in path (first real deploy).
+- Diceware passphrase suggestion (needs a bundled wordlist, e.g. EFF large list, CC BY).
+- Subresource Integrity is moot for same-origin bundles; revisit if any third-party script is added (Plaid Link in M2).
+- Relay: endpoint allowlist, logs off, test asserting nothing is persisted (M2).
 - Read Plaid's developer terms on relaying a user's own API keys through a third-party server (M0a).
-- Scheduled CI job running `check-pq-tls.ts` with OpenSSL ≥ 3.5 (M1; ubuntu-24.04 ships 3.0, so use a newer image or build).
+- The weekly `pq-tls` workflow (Alpine, OpenSSL 3.5) still needs its first run on GitHub.
