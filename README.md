@@ -2,7 +2,14 @@
 
 See exactly what you own across all your accounts, compare yourself to people like you, and estimate when you can retire. Your data is end-to-end encrypted, so even the people running the site can't read it.
 
-**Status:** early development (milestone M1: foundation). You can create, unlock and recover an encrypted vault, as a guest or with Google sign-in; portfolio features start in M2.
+**Status:** early development (milestone M2: portfolio). Working now, all encrypted in your browser before it's stored:
+
+- Link banks and brokerages through Plaid with **your own free Plaid key** (the server only relays the calls and stores nothing).
+- Upload a positions CSV (Fidelity, E*TRADE, Schwab, Vanguard, or most other layouts).
+- Enter what Plaid can't reach by hand: cash, an investment account by ticker and quantity, TSP, private company stock (vested value at the FMV the company reports), crypto by quantity, a home or car, and loans or cards.
+- See net worth, cash and cash equivalents, what you own by asset class and by tax treatment, every holding merged across accounts, and a review list for anything unclassified, unpriced or out of date. Any holding can be reclassified, including a wrong ticker (SHLDQ → SHLD).
+
+Next: history, ETF look-through and targets (M3).
 
 > Privacy by design: no real financial data ever lives in this repository. Users' data is encrypted in their own browser before it is stored anywhere.
 
@@ -17,17 +24,18 @@ Needs [Bun](https://bun.sh), Java 21+ (Firebase emulators; on macOS `brew instal
 bun install
 bun run emulators   # Firestore + Auth emulators (leave running)
 bun run dev         # app on http://localhost:5173 (no CSP in dev)
+bun run worker:dev  # API Worker on :8787, for Plaid and live prices (optional)
 ```
 
-| Command                            | What it does                                                                            |
-| ---------------------------------- | --------------------------------------------------------------------------------------- |
-| `bun run test`                     | unit tests: crypto vault, encrypted store, Worker                                       |
-| `bun run test:emulator`            | Firestore security rules + "server holds only ciphertext" (starts emulators)            |
-| `bun run test:e2e`                 | Playwright on phone + desktop: vault flows, Google sign-in, axe, CSP (starts emulators) |
-| `bun run lint`                     | Biome + classical-crypto ban + `{@html}` ban                                            |
-| `bun run check`                    | svelte-check + tsc                                                                      |
-| `bun run build && bun run preview` | production build served with the real security headers (port 5209)                      |
-| `bun run worker:dev`               | API Worker locally on :8787                                                             |
+| Command                            | What it does                                                                           |
+| ---------------------------------- | -------------------------------------------------------------------------------------- |
+| `bun run test`                     | unit tests: crypto vault, encrypted store, portfolio model, CSV, Plaid mapping, Worker |
+| `bun run test:emulator`            | Firestore security rules + "server holds only ciphertext" (starts emulators)           |
+| `bun run test:e2e`                 | Playwright on phone + desktop: vault, sign-in, accounts, CSV, review, axe, CSP         |
+| `bun run lint`                     | Biome + classical-crypto ban + `{@html}` ban                                           |
+| `bun run check`                    | svelte-check + tsc                                                                     |
+| `bun run build && bun run preview` | production build served with the real security headers (port 5209)                     |
+| `bun run worker:dev`               | API Worker locally on :8787 (Plaid relay, live prices)                                 |
 
 To use a real Firebase project, copy `.env.example` to `.env.local` and fill it in.
 

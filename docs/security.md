@@ -79,19 +79,31 @@ Why WASM Argon2 rather than pure JS: attackers run native code. noble's README s
 
 Headers come from [`scripts/write-headers.ts`](../scripts/write-headers.ts) (Cloudflare Pages `_headers`). The e2e server applies the same headers, so tests run under the real policy and fail on any CSP violation.
 
-- **CSP:** `default-src 'none'`; scripts from self plus Google's sign-in helper only; `'wasm-unsafe-eval'` for Argon2 (WebAssembly compile, not JS `eval`); no inline script or style; `connect-src` limited to Firebase Auth/Firestore and our API; `frame-ancestors 'none'`, `base-uri 'none'`, `object-src 'none'`, `form-action 'self'`.
+- **CSP:** `default-src 'none'`; scripts from self, Google's sign-in helper and Plaid Link (`cdn.plaid.com`, also allowed as a frame) only; `'wasm-unsafe-eval'` for Argon2 (WebAssembly compile, not JS `eval`); no inline script or style; `connect-src` limited to Firebase Auth/Firestore and our API; `frame-ancestors 'none'`, `base-uri 'none'`, `object-src 'none'`, `form-action 'self'`.
 - **Trusted Types** enforced (`require-trusted-types-for 'script'`). Svelte's policy wraps compiler templates; `{@html}` is banned by lint (`scripts/check-no-raw-html.ts`). Policy names aren't pinned yet: Google's sign-in loader creates `gapi#gapi` and `goog#html` depending on path. Pin them after testing the production sign-in path.
+- **Plaid Link** is loaded only when the user connects an account, through a Trusted Types policy (`lookthrough-plaid`) that accepts exactly one URL, `https://cdn.plaid.com/link/v2/stable/link-initialize.js`. Plaid publishes no versioned file, so it can't carry Subresource Integrity.
 - Google's loader also sends `apis.google.com/js/gen_204` usage pings. `connect-src` blocks them on purpose; sign-in works without them.
 - `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `COOP: same-origin-allow-popups` (needed for the sign-in popup), `CORP: same-origin`, HSTS, and a restrictive `Permissions-Policy`.
 - **Session:** the data key lives only in memory. The vault auto-locks after 15 minutes of no input and on sign-out. The recovery-key screen blocks navigation away until the user confirms they saved it.
 - **Passphrase:** at least 12 characters and zxcvbn score ≥ 3 (dictionaries lazy-loaded). Autocomplete is set so password managers can generate and save it.
 - **API Worker:** refuses foreign `Origin`s, has no logs (`observability.enabled = false`), sends `no-store`, and never returns internal error text.
 
+## Plaid relay and price proxy (M2)
+
+**Plaid relay** ([`worker/src/plaid.ts`](../worker/src/plaid.ts), `POST /plaid/:op`). Users bring their own Plaid keys. The browser keeps `client_id`, `secret` and access tokens in the encrypted vault and sends them with each call. The Worker exists only because Plaid can't be called from a browser (no CORS) and Link-token creation needs the secret. **Passes through:** the keys, the access or public token, and the allowlisted parameters of nine operations (Link token, token exchange, accounts, holdings, investments refresh, liabilities, item get/remove, and sandbox-only test items). Every other operation is a 404 and every other parameter is dropped before the request leaves. Plaid's response comes back as-is; Plaid errors are cut down to `error_type`, `error_code`, `error_message`, `display_message` and `request_id`. **Stored:** nothing (no KV, D1 or cache on these routes). **Logged:** nothing (`console` is banned in `worker/src`, observability is off). Credentials never appear in a response: bad input gets a generic error naming at most the field, and an upstream response that contains the secret or client ID is dropped whole. Requests need an allowed `Origin`, and a missing one is refused, so this deployment isn't an open proxy for scripts. **Self-hosters run their own Worker** and set `ALLOWED_ORIGINS`. OAuth `redirect_uri` must be https on an allowed origin (or `http://localhost` from a localhost page).
+
+**Price proxy** ([`worker/src/prices.ts`](../worker/src/prices.ts), `GET /prices?symbols=…`). **Passes through:** ticker symbols only, forwarded to Yahoo Finance (fallback Stooq), CoinGecko, or tsp.gov with an honest `lookthrough-price-proxy` User-Agent. No user ID, account or quantity is ever sent. **Stored:** public prices only, per symbol for 15 minutes in isolate memory and the Workers Cache API. The cache is shared, so it reveals at most that someone asked for a symbol in the last 15 minutes. **Logged:** nothing.
+
+**Portfolio data in the vault (M2).** Four encrypted documents: `data/accounts` (accounts, positions, manual-entry history, per-account settings), `data/rules` (classification overrides), `data/plaid` (the user's Plaid keys and access tokens) and `data/prices` (the last quotes, so the dashboard opens without a network call). `e2e/portfolio.spec.ts` adds an account through the UI and asserts that the server copy contains none of its name or amounts. CSV files are parsed in the browser and never uploaded.
+
+**Live check of the price sources (2026-12-15, local Worker).** Yahoo Finance answered for stocks, ETFs and mutual funds, and its instrument type now comes back with each price (`kind`), so stocks from a file or manual entry are classified without Plaid. CoinGecko answered for XMR. tsp.gov returned nothing, as in M0, so TSP accounts are entered as dollar balances that move with index funds tracking the same indexes (C → SPY, S → VXF, I → VXUS, F → AGG, G flat; L funds blend these by their published mix) and are marked as estimates until the next update. Stooq (fallback) wasn't exercised.
+
 ## Open items (later milestones)
 
 - Pin Trusted Types policy names and confirm the CSP against the production Google sign-in path (first real deploy).
 - Diceware passphrase suggestion (needs a bundled wordlist, e.g. EFF large list, CC BY).
-- Subresource Integrity is moot for same-origin bundles; revisit if any third-party script is added (Plaid Link in M2).
-- Relay: endpoint allowlist, logs off, test asserting nothing is persisted (M2).
+- Subresource Integrity is moot for same-origin bundles, and Plaid Link has no versioned file to pin (see above).
+- Test Plaid Link end to end in the browser under the production CSP and Trusted Types (sandbox keys, then the checkpoint with real accounts).
+- Relay: endpoint allowlist, logs off and no-persistence test are done (M2, `worker/src/plaid.test.ts`); re-check the PQ key exchange on Worker egress after the first deploy.
 - Read Plaid's developer terms on relaying a user's own API keys through a third-party server (M0a).
 - The weekly `pq-tls` workflow (Alpine, OpenSSL 3.5) still needs its first run on GitHub.

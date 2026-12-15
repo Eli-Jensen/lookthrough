@@ -7,6 +7,7 @@ import type { DocStore } from "../core/store/types";
 import { FirestoreStore } from "../store/firestore";
 import { GuestStore } from "../store/idb";
 import { auth, db, signInWithGoogle, signOutOfGoogle } from "./firebase";
+import { portfolio } from "./portfolio.svelte";
 
 export type Phase =
   | "loading" // waiting for Firebase to say who is signed in
@@ -150,6 +151,7 @@ class AppState {
 
   lock(showUnlock = true) {
     this.secure = null;
+    portfolio.close();
     clearTimeout(this.#idleTimer);
     if (showUnlock && this.#store) this.phase = "unlock";
   }
@@ -169,6 +171,7 @@ class AppState {
 
   #reset() {
     this.secure = null;
+    portfolio.close();
     this.#store = null;
     this.mode = null;
     this.recoveryKey = null;

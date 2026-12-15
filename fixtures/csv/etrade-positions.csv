@@ -1,0 +1,14 @@
+Account Summary
+Account,Net Account Value,Total Gain $,Total Gain %,Day's Gain Unrealized $,Day's Gain Unrealized %,Available For Withdrawal,Cash Purchasing Power
+Individual Brokerage -1234,15000.00,2500.00,20.00,50.00,0.33,1000.00,1000.00
+
+View Summary - All Positions
+Symbol,Last Price $,Change $,Change %,Quantity,Price Paid $,Day's Gain $,Total Gain $,Total Gain %,Value $
+VTI,250.00,1.00,0.40,20,200.00,20.00,1000.00,25.00,5000.00
+VXUS,60.00,-0.30,-0.50,100,55.00,-30.00,500.00,9.09,6000.00
+AAPL,200.00,2.00,1.01,10,150.00,20.00,500.00,33.33,2000.00
+BND,70.00,0.10,0.14,14.2857,72.00,1.43,-28.57,-2.78,1000.00
+CASH,,,,,,,,,1000.00
+TOTAL,,,,,,,,,15000.00
+
+Generated at Dec 14 2026 10:00 AM ET

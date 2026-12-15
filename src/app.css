@@ -81,3 +81,48 @@
     animation: none !important;
   }
 }
+
+/* Native modal dialogs (see src/ui/home/Dialog.svelte). */
+@utility dialog {
+  @apply m-auto w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] rounded-2xl border border-line bg-card p-6 text-ink shadow-xl sm:p-8;
+}
+@layer base {
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+  dialog::backdrop {
+    background: rgb(29 36 34 / 0.45);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Data tables: keyboard-scrollable region that stacks into cards when narrow. */
+@utility table-wrap {
+  @apply max-w-full overflow-x-auto;
+  container-type: inline-size;
+}
+@container (width < 560px) {
+  .holdings thead {
+    display: none;
+  }
+  .holdings,
+  .holdings tbody,
+  .holdings tr,
+  .holdings th,
+  .holdings td {
+    display: block;
+  }
+  .holdings tr {
+    padding-block: 0.5rem;
+  }
+  .holdings th,
+  .holdings td {
+    padding-block: 0.125rem;
+    text-align: start;
+  }
+  .holdings td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--color-muted);
+  }
+}

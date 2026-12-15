@@ -1,11 +1,11 @@
-# lookthrough API (Cloudflare Workers, free plan). Stateless in M1; the Plaid relay,
-# price proxy and SEC proxy arrive in M2-M3, crowd (D1) in M6.
+# lookthrough API (Cloudflare Workers, free plan). Stateless: Plaid relay (/plaid) and
+# price proxy (/prices) since M2; SEC proxy in M3, crowd (D1) in M6.
 name = "lookthrough-api"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = true
 
-# Logs stay off: the Plaid relay will carry secrets and bank data in transit.
+# Logs stay off: the Plaid relay carries secrets and bank data in transit.
 [observability]
 enabled = false
 

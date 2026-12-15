@@ -1,0 +1,127 @@
+import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
+import { axe, confirmSaved, createVault, fakePrices, serverDump, signInNewUser, watchForProblems } from "./helpers";
+
+// M2: accounts entered by hand and from a positions file, the dashboard, review and classify,
+// and the "server holds only ciphertext" check for portfolio data. Plaid Link isn't covered here
+// (it needs real or sandbox keys); its mapping and sync are unit-tested.
+
+const FIDELITY = join(import.meta.dirname, "../fixtures/csv/fidelity-positions.csv");
+const PRICES = { VTI: { price: 300, kind: "etf" } };
+
+const netWorth = (page: Page) => page.locator("#nw + p");
+
+async function addInvestmentAccount(page: Page) {
+  await page.getByRole("button", { name: "Add by hand" }).click();
+  await expect(page.getByRole("dialog", { name: "Add an account by hand" })).toBeVisible();
+  await axe(page);
+  await page.getByRole("button", { name: /^Investment account/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Add: Investment account" });
+  await dialog.getByLabel("Name").fill("Brokerage");
+  await dialog.getByLabel("Ticker 1").fill("vti");
+  await dialog.getByLabel("Quantity 1").fill("10");
+  await dialog.getByRole("button", { name: "Add a holding" }).click();
+  await dialog.getByLabel("Ticker 2").fill("ZZZQ");
+  await dialog.getByLabel("Quantity 2").fill("5");
+  await dialog.getByLabel(/Uninvested cash/).fill("500");
+  await axe(page);
+  await dialog.getByRole("button", { name: "Add account" }).click();
+  await expect(page.getByRole("status")).toHaveText("Account added.");
+}
+
+test("guest: add accounts by hand and from a file, see totals, review, classify, leave one out", async ({ page }) => {
+  const done = watchForProblems(page);
+  await fakePrices(page, PRICES);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try it without an account" }).click();
+  await createVault(page);
+  await confirmSaved(page);
+
+  await expect(page.getByRole("heading", { name: "Add your first account" })).toBeVisible();
+  await axe(page);
+  await page.getByRole("link", { name: "Add an account" }).click();
+  await expect(page.getByRole("heading", { name: "Accounts", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Linked with Plaid" })).toBeVisible();
+  await axe(page);
+
+  // By hand: 10 VTI at $300 + $500 cash; ZZZQ has no price and no class.
+  await addInvestmentAccount(page);
+  await expect(page.getByRole("button", { name: /Brokerage.*\$3,500\.00/ })).toBeVisible();
+
+  // From a file (synthetic Fidelity export: two accounts).
+  await page.getByRole("button", { name: "Upload a positions file" }).click();
+  const upload = page.getByRole("dialog", { name: "Upload a positions file" });
+  await upload.getByLabel("Positions file (.csv)").setInputFiles(FIDELITY);
+  await expect(upload.getByText("4 holdings · $10,000.00")).toBeVisible();
+  await expect(upload.getByLabel("Tax treatment").nth(1)).toHaveValue("roth"); // guessed from "ROTH IRA"
+  await axe(page);
+  await upload.getByRole("button", { name: "Import" }).click();
+  await expect(page.getByRole("status")).toHaveText("Imported 2 accounts.");
+
+  // Individual: $1,000 money market + 20 VTI at $300 + file values for the rest = $11,000.
+  // Roth IRA: file values, $10,495 (the T-bill is quoted per $100 and stays $995).
+  await page.getByRole("link", { name: "Overview" }).click();
+  await expect(page.getByText("Imported 2 accounts.")).toHaveCount(0); // moving on clears the old message
+  await expect(netWorth(page)).toHaveText("$24,995");
+  await expect(page.getByRole("heading", { name: "What you own" })).toBeVisible();
+  await axe(page);
+
+  await page.getByRole("link", { name: "Holdings" }).click();
+  const holdings = page.getByRole("region", { name: "Holdings" });
+  await expect(holdings.getByRole("row", { name: /VTI/ })).toContainText("$9,000.00"); // 30 shares across two accounts
+  await expect(holdings.getByRole("row", { name: /VTI/ })).toContainText("2 accounts");
+  await axe(page);
+
+  // Review lists what's unclassified or unpriced; classify ZZZQ as bonds.
+  await page.getByRole("link", { name: /^Review/ }).click();
+  await expect(page.getByText("ZZZQ isn't classified")).toBeVisible();
+  await axe(page);
+  await page.getByRole("listitem").filter({ hasText: "ZZZQ isn't classified" }).getByRole("button", { name: "Classify" }).click();
+  const classify = page.getByRole("dialog", { name: /Classify/ });
+  await axe(page);
+  await classify.getByLabel("Asset class", { exact: true }).selectOption("bonds");
+  await classify.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("ZZZQ isn't classified")).toHaveCount(0);
+
+  // Leave the Roth IRA out of the totals.
+  await page.getByRole("link", { name: "Accounts" }).click();
+  await page.getByRole("button", { name: /^ROTH IRA/ }).click();
+  const edit = page.getByRole("dialog", { name: /ROTH IRA/ });
+  await axe(page);
+  await edit.getByText("Leave out of totals").click();
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("button", { name: /^ROTH IRA/ })).toContainText("left out of totals");
+  await page.getByRole("link", { name: "Overview" }).click();
+  await expect(netWorth(page)).toHaveText("$14,500");
+
+  // Everything survives a reload (it's in the encrypted store, not just memory).
+  await page.reload();
+  await page.getByRole("button", { name: "Unlock this browser's vault" }).click();
+  await page.getByLabel("Passphrase", { exact: true }).fill("orchid lantern gravel mosaic thimble");
+  await page.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(netWorth(page)).toHaveText("$14,500");
+  done();
+});
+
+test("account: portfolio data in Firestore is ciphertext only", async ({ page }) => {
+  const done = watchForProblems(page);
+  await fakePrices(page, PRICES);
+  const email = `m2-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.com`;
+  await page.goto("/");
+  await signInNewUser(page, email);
+  await createVault(page);
+  await confirmSaved(page);
+  await page.getByRole("link", { name: "Add an account" }).click();
+  await page.getByRole("button", { name: "Add by hand" }).click();
+  await page.getByRole("button", { name: /^Cash balance/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Add: Cash balance" });
+  await dialog.getByLabel("Name").fill("Acme Widgets Credit Union");
+  await dialog.getByLabel("Balance").fill("12,345.67");
+  await dialog.getByRole("button", { name: "Add account" }).click();
+  await expect(page.getByRole("button", { name: /Acme Widgets Credit Union.*\$12,345\.67/ })).toBeVisible();
+
+  const server = await serverDump(email);
+  expect(server).toContain("accounts"); // the encrypted accounts doc exists
+  for (const secret of ["Acme Widgets", "12345.67", "12,345", "Credit Union"]) expect(server).not.toContain(secret);
+  done();
+});

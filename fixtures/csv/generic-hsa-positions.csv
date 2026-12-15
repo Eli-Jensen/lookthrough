@@ -1,0 +1,8 @@
+Example HSA - Investment holdings
+Exported 2026-12-14
+
+Fund Name,Ticker,Units,Unit Price,Balance
+Example Large Cap Index Fund,ABCDX,100.000,20.00,"2,000.00"
+"Example Bond Fund, Institutional",EFGHX,50.000,10.00,500.00
+Cash,,,,250.00
+Total,,,,"2,750.00"

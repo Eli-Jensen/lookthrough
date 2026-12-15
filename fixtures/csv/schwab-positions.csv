@@ -1,0 +1,14 @@
+"Positions for All-Accounts as of 10:00 AM ET, 12/14/2026"
+
+"Individual ...123"
+"Symbol","Description","Qty (Quantity)","Price","Price Chng % (Price Change %)","Price Chng $ (Price Change $)","Mkt Val (Market Value)","Day Chng % (Day Change %)","Day Chng $ (Day Change $)","Cost Basis","Gain % (Gain/Loss %)","Gain $ (Gain/Loss $)","Ratings","Reinvest Dividends?","Capital Gains?","% Of Account","Security Type",
+"SCHB","SCHWAB US BROAD MARKET ETF","100","$25.00","0.4%","$0.10","$2,500.00","0.4%","$10.00","$2,000.00","25%","$500.00","--","Yes","N/A","50%","ETFs & Closed End Funds",
+"SWTSX","SCHWAB TOTAL STOCK MARKET INDEX","50","$20.00","0.5%","$0.10","$1,000.00","0.5%","$5.00","$1,100.00","-9.09%","($100.00)","--","Yes","Yes","20%","Mutual Funds",
+"Cash & Cash Investments","--","--","--","--","--","$1,500.00","0%","$0.00","--","--","--","--","--","--","30%","Cash and Money Market",
+"Account Total","--","--","--","--","--","$5,000.00","0.3%","$15.00","$3,100.00","--","$400.00","--","--","--","--","--",
+
+"Roth IRA ...456"
+"Symbol","Description","Qty (Quantity)","Price","Price Chng % (Price Change %)","Price Chng $ (Price Change $)","Mkt Val (Market Value)","Day Chng % (Day Change %)","Day Chng $ (Day Change $)","Cost Basis","Gain % (Gain/Loss %)","Gain $ (Gain/Loss $)","Ratings","Reinvest Dividends?","Capital Gains?","% Of Account","Security Type",
+"VTI","VANGUARD TOTAL STOCK MARKET ETF","8","$250.00","0.4%","$1.00","$2,000.00","0.4%","$8.00","$1,600.00","25%","$400.00","--","No","N/A","80%","ETFs & Closed End Funds",
+"Cash & Cash Investments","--","--","--","--","--","$500.00","0%","$0.00","--","--","--","--","--","--","20%","Cash and Money Market",
+"Account Total","--","--","--","--","--","$2,500.00","0.3%","$8.00","$1,600.00","--","$400.00","--","--","--","--","--",
