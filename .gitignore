@@ -15,3 +15,7 @@ exports/
 playwright-report/
 test-results/
 .wrangler/
+# M0a Plaid spike output: contains REAL account data. Never commit.
+spike-output/
+# Firebase emulator logs
+*-debug.log
