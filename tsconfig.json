@@ -4,12 +4,13 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2023", "DOM"],
-    "types": ["bun"],
+    "types": ["bun", "vite/client", "svelte"],
     "strict": true,
     "noUncheckedIndexedAccess": false,
     "noEmit": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "scripts"]
+  "include": ["src", "scripts", "spike", "tests", "worker", "e2e", "*.ts"],
+  "exclude": ["src/main.ts", "node_modules", "dist"]
 }

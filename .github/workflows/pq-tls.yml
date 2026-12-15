@@ -1,0 +1,21 @@
+name: Post-quantum TLS check
+
+# Weekly: every host the app talks to must still negotiate hybrid X25519MLKEM768.
+# Needs OpenSSL >= 3.5, which ubuntu-latest doesn't ship, so run in Alpine (3.22 has 3.5).
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pq-tls:
+    runs-on: ubuntu-latest
+    container: oven/bun:1-alpine
+    steps:
+      - uses: actions/checkout@v4
+      - run: apk add --no-cache openssl perl
+      - run: openssl version
+      - run: bun scripts/check-pq-tls.ts
