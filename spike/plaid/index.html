@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>lookthrough · Plaid spike (local)</title>
+    <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Plaid spike <small>local only · http://localhost:5208</small></h1>
+      <p class="note">
+        Your keys are saved to this Mac's Keychain, never to a file or the network except Plaid itself. Bank logins happen inside Plaid's
+        own window; this page never sees them.
+      </p>
+
+      <section>
+        <h2>1. Your Plaid keys</h2>
+        <p>From <a href="https://dashboard.plaid.com/developers/keys" target="_blank" rel="noopener">dashboard.plaid.com → Developers → Keys</a>.</p>
+        <form id="keys" autocomplete="off">
+          <label>Client ID <input name="client_id" type="password" spellcheck="false" placeholder="leave blank to keep saved" /></label>
+          <label>Sandbox secret <input name="secret_sandbox" type="password" spellcheck="false" placeholder="leave blank to keep saved" /></label>
+          <label
+            >Production secret
+            <input name="secret_production" type="password" spellcheck="false" placeholder="leave blank to keep saved" />
+          </label>
+          <div class="row">
+            <button type="submit">Save to Keychain</button>
+            <button type="button" id="forget" class="quiet">Forget saved keys</button>
+          </div>
+        </form>
+        <p id="keystate" class="state"></p>
+      </section>
+
+      <section>
+        <h2>2. Environment</h2>
+        <label class="inline"><input type="radio" name="env" value="sandbox" checked /> Sandbox (fake banks, unlimited, free)</label>
+        <label class="inline"><input type="radio" name="env" value="production" /> Production (your real accounts, uses Trial slots)</label>
+        <p id="slots" class="state"></p>
+      </section>
+
+      <section>
+        <h2>3. Connect an institution</h2>
+        <div class="row">
+          <button type="button" id="link-inv">Connect investment account (brokerage, 401k/TSP, IRA, HSA)</button>
+          <button type="button" id="link-bank">Connect bank or credit card</button>
+          <button type="button" id="quick" class="quiet">Sandbox: quick test item (no UI)</button>
+        </div>
+        <ul id="items"></ul>
+      </section>
+
+      <section>
+        <h2>4. Pull holdings &amp; balances</h2>
+        <button type="button" id="sync">Sync now</button>
+        <p id="syncstate" class="state"></p>
+        <div class="tablewrap"><table id="rows"></table></div>
+      </section>
+      <p id="err" class="err" role="alert"></p>
+    </main>
+    <script type="module" src="./page.ts"></script>
+  </body>
+</html>
