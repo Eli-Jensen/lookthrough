@@ -19,3 +19,5 @@ test-results/
 spike-output/
 # Firebase emulator logs
 *-debug.log
+# fund look-through output: built locally (bun pipeline/funds/build.ts)
+public/funds/

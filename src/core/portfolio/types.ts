@@ -38,6 +38,10 @@ export interface Security {
   plaidType?: string; // equity, etf, mutual fund, cash, fixed income, derivative, cryptocurrency, other
   plaidSubtype?: string;
   plaidCashEquivalent?: boolean;
+  /** Plaid's sector name for a stock (FactSet economic sector). */
+  plaidSector?: string;
+  /** Plaid's industry name for a stock, e.g. "Medical Specialties". */
+  plaidIndustry?: string;
   /** What the price source says it is; used when there's no Plaid type. */
   quoteType?: Price["kind"];
 }

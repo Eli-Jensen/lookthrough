@@ -2,6 +2,7 @@
 // prices, later SEC filings and crowd) goes through the same origin check.
 import { Hono } from "hono";
 import { allowedOrigins, type Env } from "./env";
+import { history } from "./history";
 import { plaid } from "./plaid";
 import { prices } from "./prices";
 
@@ -40,6 +41,7 @@ app.use("*", async (c, next) => {
 app.get("/health", (c) => c.json({ ok: true }));
 app.route("/plaid", plaid);
 app.route("/prices", prices);
+app.route("/history", history);
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
 app.onError((_err, c) => c.json({ error: "internal error" }, 500)); // never echo internals

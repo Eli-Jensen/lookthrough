@@ -40,8 +40,19 @@ let realKind = $state<RealKind>("home");
 let value = $state("");
 let coin = $state("");
 let quantity = $state("");
-type Row = { ticker: string; quantity: string; value: string; name?: string; price?: number };
-let rows = $state<Row[]>([{ ticker: "", quantity: "", value: "" }]);
+type Row = {
+  ticker: string;
+  /** Enter shares, or a dollar value that then moves with the ticker's price. */
+  by: "shares" | "dollars";
+  quantity: string;
+  value: string;
+  name?: string;
+  price?: number;
+  /** The saved dollar value and the price it was entered at; kept while the value is unchanged. */
+  saved?: { value: string; valuePrice: number };
+};
+const newRow = (): Row => ({ ticker: "", by: "shares", quantity: "", value: "" });
+let rows = $state<Row[]>([newRow()]);
 let cash = $state("");
 let tsp = $state<Record<string, { shares: string; balance: string }>>({});
 let tspByBalance = $state(true);
@@ -58,18 +69,21 @@ type GrantRow = {
   cliffMonths: string;
   vestMonths: string;
   label: string;
+  /** Shares you own: total paid. */
+  cost: string;
 };
 let grants = $state<GrantRow[]>([]);
 
 const newGrant = (): GrantRow => ({
   id: crypto.randomUUID().slice(0, 8),
-  type: "rsu",
+  type: "shares",
   quantity: "",
   strike: "",
   vestStart: today(),
   cliffMonths: "12",
   vestMonths: "48",
   label: "",
+  cost: "",
 });
 
 // Prefill from the account (update) or defaults (new).
@@ -105,14 +119,19 @@ $effect.pre(() => {
     case "investment": {
       const hs = (p.holdings as ManualHolding[]) ?? [];
       rows = hs.length
-        ? hs.map((h) => ({
-            ticker: h.ticker ?? "",
-            quantity: h.quantity === undefined ? "" : String(h.quantity),
-            value: h.quantity === undefined && h.value !== undefined ? String(h.value) : "",
-            name: h.name,
-            price: h.price,
-          }))
-        : [{ ticker: "", quantity: "", value: "" }];
+        ? hs.map((h): Row => {
+            const byValue = h.quantity === undefined && h.value !== undefined;
+            return {
+              ticker: h.ticker ?? "",
+              by: byValue ? "dollars" : "shares",
+              quantity: h.quantity === undefined ? "" : String(h.quantity),
+              value: byValue ? String(h.value) : "",
+              name: h.name,
+              price: h.price,
+              saved: byValue && h.valuePrice ? { value: String(h.value), valuePrice: h.valuePrice } : undefined,
+            };
+          })
+        : [newRow()];
       cash = p.cash === undefined ? "" : String(p.cash);
       break;
     }
@@ -135,10 +154,12 @@ $effect.pre(() => {
         type: g.type,
         quantity: String(g.quantity),
         strike: g.strike === undefined ? "" : String(g.strike),
-        vestStart: g.vestStart,
-        cliffMonths: String(g.cliffMonths),
-        vestMonths: String(g.vestMonths),
+        // Owned shares don't vest; vesting fields get defaults in case the type is changed.
+        vestStart: g.type === "shares" ? today() : g.vestStart,
+        cliffMonths: g.type === "shares" ? "12" : String(g.cliffMonths),
+        vestMonths: g.type === "shares" ? "48" : String(g.vestMonths),
         label: g.label ?? "",
+        cost: g.cost === undefined ? "" : String(g.cost),
       }));
       break;
   }
@@ -189,17 +210,21 @@ function build(): ManualSpec {
       const holdings: ManualHolding[] = [];
       for (const r of rows) {
         const t = r.ticker.trim().toUpperCase();
-        const q = num(r.quantity, `the quantity of ${t || "a holding"}`, { min: 0 });
-        const v = num(r.value, `the value of ${t || "a holding"}`, { min: 0 });
+        const dollars = r.by === "dollars";
+        const q = dollars ? undefined : num(r.quantity, `the quantity of ${t || "a holding"}`, { min: 0 });
+        const v = dollars ? num(r.value, `the dollar value of ${t || "a holding"}`, { min: 0 }) : undefined;
         if (!t && q === undefined && v === undefined) continue;
         if (!t && !r.name) throw new Error("Every holding needs a ticker.");
-        if (q === undefined && v === undefined) throw new Error(`Enter a quantity for ${t}.`);
+        if (q === undefined && v === undefined) throw new Error(dollars ? `Enter a dollar value for ${t}.` : `Enter a quantity for ${t}.`);
+        // An unchanged dollar value keeps its entry price, so it keeps moving from where it was.
+        const valuePrice = dollars && r.saved && r.saved.value === r.value.trim() ? r.saved.valuePrice : undefined;
         holdings.push({
           ticker: t || undefined,
           name: r.name,
           quantity: q,
-          value: q === undefined ? v : undefined,
+          value: v,
           price: q !== undefined ? r.price : undefined,
+          ...(valuePrice ? { valuePrice } : {}),
         });
       }
       const c = num(cash, "the cash", { min: 0 });
@@ -221,6 +246,20 @@ function build(): ManualSpec {
       if (!company.trim()) throw new Error("Enter the company's name.");
       const gs: Grant[] = grants.map((g, i) => {
         const what = `grant ${i + 1}`;
+        if (g.type === "shares") {
+          // Already yours: fully vested, nothing to schedule.
+          const cost = num(g.cost, `the total cost of ${what}`, { min: 0 });
+          return {
+            id: g.id,
+            type: g.type,
+            quantity: num(g.quantity, `the number of shares in ${what}`, { required: true, min: 0 })!,
+            vestStart: date,
+            cliffMonths: 0,
+            vestMonths: 0,
+            label: g.label.trim() || undefined,
+            ...(cost !== undefined ? { cost } : {}),
+          };
+        }
         const out: Grant = {
           id: g.id,
           type: g.type,
@@ -339,23 +378,30 @@ const COINS = ["XMR", "BTC", "ETH", "SOL", "LTC", "ADA", "DOGE", "XRP"];
   {:else if template === "investment"}
     <fieldset class="flex flex-col gap-2">
       <legend class="label mb-1">Holdings</legend>
-      <div class="grid grid-cols-[1fr_1fr_auto] gap-2 text-sm text-muted" aria-hidden="true">
-        <span>Ticker</span><span>Quantity</span><span class="w-20"></span>
+      <div class="grid grid-cols-[1fr_1fr_auto_auto] gap-2 text-sm text-muted" aria-hidden="true">
+        <span>Ticker</span><span>Amount</span><span class="w-28">In</span><span class="w-20"></span>
       </div>
       {#each rows as r, i (i)}
-        <div class="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+        <div class="grid grid-cols-[1fr_1fr_auto_auto] items-center gap-2">
           <input class="input uppercase" aria-label="Ticker {i + 1}" bind:value={r.ticker} autocomplete="off" spellcheck="false" placeholder={r.name ?? "VTI"} />
-          {#if r.value && !r.quantity}
-            <input class="input" aria-label="Value {i + 1}" inputmode="decimal" bind:value={r.value} />
+          {#if r.by === "dollars"}
+            <input class="input" aria-label="Dollar value {i + 1}" inputmode="decimal" bind:value={r.value} placeholder="$0.00" />
           {:else}
             <input class="input" aria-label="Quantity {i + 1}" inputmode="decimal" bind:value={r.quantity} />
           {/if}
+          <select class="input w-28" aria-label="Enter holding {i + 1} in" bind:value={r.by}>
+            <option value="shares">Shares</option>
+            <option value="dollars">Dollars</option>
+          </select>
           <button type="button" class="btn-secondary min-h-11 w-20 px-2 text-sm" onclick={() => (rows = rows.filter((_, j) => j !== i))} disabled={rows.length === 1}>
             Remove<span class="sr-only"> holding {i + 1}</span>
           </button>
         </div>
       {/each}
-      <button type="button" class="btn-link self-start" onclick={() => (rows = [...rows, { ticker: "", quantity: "", value: "" }])}>Add a holding</button>
+      <button type="button" class="btn-link self-start" onclick={() => (rows = [...rows, newRow()])}>Add a holding</button>
+      {#if rows.some((r) => r.by === "dollars")}
+        <p class="hint">A dollar value moves with the ticker's price from the day you save it.</p>
+      {/if}
     </fieldset>
     <div class="field">
       <label class="label" for="m-cash">Uninvested cash <span class="font-normal text-muted">(optional)</span></label>
@@ -445,6 +491,13 @@ const COINS = ["XMR", "BTC", "ETH", "SOL", "LTC", "ADA", "DOGE", "XRP"];
                 <input id="g-strike-{g.id}" class="input" inputmode="decimal" bind:value={g.strike} placeholder="$0.00" />
               </div>
             {/if}
+            {#if g.type === "shares"}
+              <div class="field">
+                <label class="label" for="g-cost-{g.id}">Total cost <span class="font-normal text-muted">(optional)</span></label>
+                <input id="g-cost-{g.id}" class="input" inputmode="decimal" bind:value={g.cost} placeholder="$0.00" aria-describedby="g-cost-hint-{g.id}" />
+                <span id="g-cost-hint-{g.id}" class="hint">What you paid for all of them.</span>
+              </div>
+            {:else}
             <div class="field">
               <label class="label" for="g-start-{g.id}">Vesting start</label>
               <input id="g-start-{g.id}" class="input" type="date" bind:value={g.vestStart} />
@@ -457,6 +510,7 @@ const COINS = ["XMR", "BTC", "ETH", "SOL", "LTC", "ADA", "DOGE", "XRP"];
               <label class="label" for="g-months-{g.id}">Vests over (months)</label>
               <input id="g-months-{g.id}" class="input" inputmode="numeric" bind:value={g.vestMonths} />
             </div>
+            {/if}
           </div>
           <button type="button" class="btn-link mt-2 text-sm" onclick={() => (grants = grants.filter((x) => x.id !== g.id))} disabled={grants.length === 1}>
             Remove grant {i + 1}
@@ -466,8 +520,8 @@ const COINS = ["XMR", "BTC", "ETH", "SOL", "LTC", "ADA", "DOGE", "XRP"];
       <button type="button" class="btn-link self-start" onclick={() => (grants = [...grants, newGrant()])}>Add a grant</button>
     </fieldset>
     <p class="hint">
-      Vested value counts toward your net worth (you can exclude the account later). Unvested value is shown but not counted. Shares
-      already fully vested: set "Vests over" to 0.
+      Shares you own and vested RSUs or options count toward your net worth at the FMV (you can exclude the account later). Unvested
+      value is shown but not counted.
     </p>
   {/if}
 

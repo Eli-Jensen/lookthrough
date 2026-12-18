@@ -1,6 +1,20 @@
 // The unlocked portfolio: accounts, Plaid connections, classification rules and prices, each
 // kept as one encrypted document in the vault. Everything is computed here in the browser.
 
+import {
+  bookAt,
+  compact,
+  emptyHistory,
+  gapDays,
+  type HistoryDoc,
+  historySymbols,
+  pointFrom,
+  repriceLinked,
+  samePoint,
+  upsert,
+} from "../core/history/history";
+import { type LookThrough, lookThrough } from "../core/lookthrough/exposure";
+import type { FundsDoc } from "../core/lookthrough/funds";
 import { emptyRules, type Override, type Rules } from "../core/portfolio/classify";
 import {
   applyManual,
@@ -11,12 +25,22 @@ import {
   type TemplateId,
   type TspFund,
   tspProxies,
+  unstampedValueTickers,
 } from "../core/portfolio/manual";
-import { PlaidApiError, type PlaidEnv, type PlaidItem, type PlaidSettings, syncAll } from "../core/portfolio/plaid";
+import {
+  liveTickers,
+  PlaidApiError,
+  type PlaidEnv,
+  type PlaidItem,
+  type PlaidSettings,
+  repriceLive,
+  syncAll,
+} from "../core/portfolio/plaid";
 import { type Summary, summarize } from "../core/portfolio/summary";
-import { type Account, isLiability, type PriceBook, type TaxBucket, today } from "../core/portfolio/types";
+import { checkTargets, type TargetsDoc } from "../core/portfolio/targets";
+import { type Account, isLiability, normalizeTicker, type PriceBook, type TaxBucket, today } from "../core/portfolio/types";
 import type { SecureStore } from "../core/store/secure";
-import { fetchPrices, plaidCall } from "./api";
+import { fetchHistory, fetchPrices, plaidCall } from "./api";
 import { openLink } from "./plaid-link";
 
 /** What the user changed about an account (kept apart so a Plaid sync doesn't undo it). */
@@ -53,6 +77,10 @@ class Portfolio {
   rules = $state.raw<Rules>(emptyRules());
   plaid = $state.raw<PlaidSettings | null>(null);
   prices = $state.raw<PricesDoc | null>(null);
+  history = $state.raw<HistoryDoc>(emptyHistory());
+  targets = $state.raw<TargetsDoc | null>(null);
+  /** What's inside funds (public data, built by pipeline/funds); null until loaded or if absent. */
+  funds = $state.raw<FundsDoc | null>(null);
   syncing = $state(false);
   pricing = $state(false);
   /** Last sync/price problem, shown on the dashboard (not the global error banner). */
@@ -61,24 +89,29 @@ class Portfolio {
   #secure: SecureStore | null = null;
 
   /** Accounts as displayed: manual positions priced, user prefs applied. */
-  view = $derived.by<ViewAccount[]>(() => {
-    const book = this.prices?.book ?? {};
-    return this.stored.map((a) => {
+  view = $derived.by<ViewAccount[]>(() => this.#viewOf(this.stored, this.prices?.book ?? {}));
+
+  #viewOf(accounts: readonly Account[], book: PriceBook, on?: string): ViewAccount[] {
+    return accounts.map((a) => {
       const p = this.prefs[a.id] ?? {};
-      const m = applyManual(a, book);
+      // Live quotes only for today's view; backfilled days get theirs from repriceLinked.
+      const m = applyManual(on ? a : repriceLive(a, book), book, on);
       return { ...m, name: p.name ?? m.name, taxBucket: p.taxBucket ?? m.taxBucket, excluded: p.excluded ?? m.excluded };
     });
-  });
+  }
   summary = $derived.by<Summary>(() => summarize(this.view, this.rules, today()));
+  look = $derived.by<LookThrough>(() => lookThrough(this.view, this.rules, this.funds));
 
   async open(secure: SecureStore) {
     if (this.#secure === secure && this.loaded) return;
     this.#secure = secure;
-    const [acc, rules, plaid, prices] = await Promise.all([
+    const [acc, rules, plaid, prices, history, targets] = await Promise.all([
       secure.read<AccountsDoc>("data/accounts"),
       secure.read<Rules>("data/rules"),
       secure.read<PlaidSettings>("data/plaid"),
       secure.read<PricesDoc>("data/prices"),
+      secure.read<HistoryDoc>("data/history"),
+      secure.read<TargetsDoc>("data/targets"),
     ]);
     if (this.#secure !== secure) return; // locked while loading
     this.stored = acc?.accounts ?? [];
@@ -86,8 +119,14 @@ class Portfolio {
     this.rules = rules ?? emptyRules();
     this.plaid = plaid;
     this.prices = prices?.v === 2 ? prices : null;
+    this.history = history?.v === 1 ? history : emptyHistory();
+    this.targets = targets?.v === 1 ? targets : null;
     this.loaded = true;
-    void this.autoRefresh();
+    void this.#loadFunds();
+    // Fill the days since the last visit from the holdings we had then, before syncing changes them.
+    void this.#backfill()
+      .then(() => this.autoRefresh())
+      .then(() => this.#scheduleRecord());
   }
 
   /** Drop everything decrypted (on lock or sign-out). */
@@ -99,7 +138,10 @@ class Portfolio {
     this.rules = emptyRules();
     this.plaid = null;
     this.prices = null;
+    this.history = emptyHistory();
+    this.targets = null;
     this.problems = [];
+    clearTimeout(this.#recordTimer);
   }
 
   async autoRefresh() {
@@ -116,9 +158,103 @@ class Portfolio {
   }
   async #saveAccounts() {
     await this.#require().write("data/accounts", { v: 1, accounts: this.stored, prefs: this.prefs } satisfies AccountsDoc);
+    this.#scheduleRecord();
   }
   async #saveRules() {
     await this.#require().write("data/rules", this.rules);
+    this.#scheduleRecord();
+  }
+
+  /** Save a target mix (must add up to 100%), or clear it with null. */
+  async setTargets(pct: TargetsDoc["pct"] | null) {
+    if (pct === null) {
+      await this.#require().remove("data/targets");
+      this.targets = null;
+      return;
+    }
+    const err = checkTargets(pct);
+    if (err) throw new Error(err);
+    const doc: TargetsDoc = { v: 1, pct: Object.fromEntries(Object.entries(pct).filter(([, v]) => v)) };
+    await this.#require().write("data/targets", doc);
+    this.targets = doc;
+  }
+
+  // ---- fund look-through ------------------------------------------------------------------
+  /** One file with every looked-through fund, so the host never learns which ones you hold. */
+  async #loadFunds() {
+    if (this.funds) return;
+    try {
+      const r = await fetch("/funds/index.json");
+      if (!r.ok) return;
+      const doc = (await r.json()) as FundsDoc;
+      if (doc?.v !== 1) return;
+      this.funds = doc;
+      this.#scheduleRecord();
+    } catch {
+      // No look-through data on this site: the Sectors page says so.
+    }
+  }
+
+  // ---- history ----------------------------------------------------------------------------
+  #recordTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Record today's point a moment after things settle (one write per burst of changes). */
+  #scheduleRecord() {
+    clearTimeout(this.#recordTimer);
+    this.#recordTimer = setTimeout(() => void this.#recordToday().catch(() => {}), 1500);
+  }
+
+  async #recordToday() {
+    if (!this.#secure || !this.loaded || !this.stored.length) return;
+    const d = today();
+    const p = pointFrom(this.summary, d, false, this.funds ? this.look.bySector : undefined);
+    if (
+      samePoint(
+        this.history.points.find((x) => x.d === d),
+        p,
+      )
+    )
+      return;
+    await this.#saveHistory(compact(upsert(this.history.points, p), d));
+  }
+
+  async #saveHistory(points: HistoryDoc["points"]) {
+    this.history = { v: 1, points };
+    await this.#require().write("data/history", this.history);
+  }
+
+  /**
+   * Estimate the days between the last visit and today: public closes applied to the holdings
+   * from that visit (linked positions move with their ticker; manual ones are re-priced, and
+   * entries dated later are ignored). Accounts linked after a day aren't counted on it.
+   */
+  async #backfill() {
+    const d0 = today();
+    const last = this.history.points.filter((p) => !p.est && p.d < d0).at(-1);
+    if (!last || !this.stored.length) return;
+    const symbols = historySymbols([
+      ...this.#wantedPrices(),
+      ...this.stored.flatMap((a) => (a.source === "plaid" ? a.positions.map((p) => normalizeTicker(p.security.ticker) ?? "") : [])),
+    ]);
+    if (!symbols.length) return;
+    let series: Awaited<ReturnType<typeof fetchHistory>>;
+    try {
+      series = await fetchHistory(symbols);
+    } catch {
+      return; // no history today: the chart just connects the two visits
+    }
+    const days = gapDays(series, last.d, d0);
+    if (!days.length || !this.#secure) return;
+    const linkedSince = new Map(this.plaid?.items.map((i) => [i.itemId, i.createdAt.slice(0, 10)]) ?? []);
+    const base = this.prices?.book ?? {};
+    let points = this.history.points;
+    for (const d of days) {
+      const accounts = this.stored.filter((a) => a.source !== "plaid" || (linkedSince.get(a.plaid?.itemId ?? "") ?? "") <= d);
+      const view = this.#viewOf(repriceLinked(accounts, series, last.d, d), bookAt(base, series, d), d);
+      const sectors = this.funds ? lookThrough(view, this.rules, this.funds).bySector : undefined;
+      points = upsert(points, pointFrom(summarize(view, this.rules, d), d, true, sectors));
+    }
+    await this.#saveHistory(compact(points, d0));
   }
   async #savePlaid() {
     const s = this.#require();
@@ -127,8 +263,42 @@ class Portfolio {
   }
 
   // ---- manual accounts ------------------------------------------------------------------
-  /** A new TSP entry with balances remembers today's index-fund prices, so it can move with them. */
-  async #stampTsp(spec: ManualSpec): Promise<ManualSpec> {
+  /** Today's prices for these tickers, fetched if the cache is stale; null when they can't be had. */
+  async #pricesFor(tickers: string[]): Promise<PriceBook | null> {
+    let book = this.prices?.book ?? {};
+    const fetchedAt = this.prices?.fetchedAt;
+    const fresh = (t: string) => !!book[t] && !!fetchedAt && Date.now() - Date.parse(fetchedAt) < PRICE_TTL_MS;
+    if (!tickers.every(fresh)) {
+      try {
+        const { prices } = await fetchPrices(tickers);
+        book = { ...book, ...prices };
+        this.prices = { v: 2, fetchedAt: new Date().toISOString(), book, missing: this.prices?.missing ?? [] };
+        await this.#require().write("data/prices", this.prices);
+      } catch {
+        return null;
+      }
+    }
+    return book;
+  }
+
+  /**
+   * Entered balances remember today's prices so they can move with the market: a TSP entry
+   * stamps its index-fund proxies, an investment holding entered in dollars stamps its ticker.
+   */
+  async #stamp(spec: ManualSpec): Promise<ManualSpec> {
+    if (spec.template === "investment") {
+      const tickers = unstampedValueTickers(spec);
+      if (!tickers.length) return spec;
+      const book = await this.#pricesFor(tickers);
+      if (!book) return spec; // no prices right now: the value stays as entered
+      const e = latest(spec.history);
+      const holdings = e!.holdings.map((h) => {
+        const t = normalizeTicker(h.ticker);
+        const p = t ? book[t]?.price : undefined;
+        return h.quantity === undefined && h.value !== undefined && !h.valuePrice && p ? { ...h, valuePrice: p } : h;
+      });
+      return { ...spec, history: spec.history.map((x) => (x === e ? { ...x, holdings } : x)) };
+    }
     if (spec.template !== "tsp") return spec;
     const e = latest(spec.history);
     if (!e || e.proxyPrices) return spec;
@@ -140,25 +310,14 @@ class Portfolio {
       ),
     ];
     if (!tickers.length) return spec;
-    let book = this.prices?.book ?? {};
-    const fetchedAt = this.prices?.fetchedAt;
-    const fresh = (t: string) => !!book[t] && !!fetchedAt && Date.now() - Date.parse(fetchedAt) < PRICE_TTL_MS;
-    if (!tickers.every(fresh)) {
-      try {
-        const { prices } = await fetchPrices(tickers);
-        book = { ...book, ...prices };
-        this.prices = { v: 2, fetchedAt: new Date().toISOString(), book, missing: this.prices?.missing ?? [] };
-        await this.#require().write("data/prices", this.prices);
-      } catch {
-        return spec; // no prices right now: the balance stays as entered
-      }
-    }
+    const book = await this.#pricesFor(tickers);
+    if (!book) return spec; // no prices right now: the balance stays as entered
     const proxyPrices = Object.fromEntries(tickers.filter((t) => book[t]).map((t) => [t, book[t].price]));
     return { ...spec, history: spec.history.map((x) => (x === e ? { ...x, proxyPrices } : x)) };
   }
 
   async addManual(input: { name: string; institution?: string; taxBucket?: TaxBucket; spec: ManualSpec }) {
-    input = { ...input, spec: await this.#stampTsp(input.spec) };
+    input = { ...input, spec: await this.#stamp(input.spec) };
     const t = TEMPLATES[input.spec.template];
     const type = input.spec.template === "liability" ? input.spec.kind : t.type;
     const a: Account = {
@@ -180,7 +339,7 @@ class Portfolio {
 
   /** Replace a manual account's spec (new entries appended by the caller) and/or its basics. */
   async updateManual(id: string, change: { spec?: ManualSpec; name?: string; institution?: string; taxBucket?: TaxBucket }) {
-    if (change.spec) change = { ...change, spec: await this.#stampTsp(change.spec) };
+    if (change.spec) change = { ...change, spec: await this.#stamp(change.spec) };
     this.stored = this.stored.map((a) =>
       a.id === id && a.manual
         ? {
@@ -236,6 +395,7 @@ class Portfolio {
   #wantedPrices(): string[] {
     const keys = new Set<string>();
     for (const a of this.stored) if (a.manual) for (const k of priceKeys(a.manual)) keys.add(k);
+    for (const a of this.stored) for (const t of liveTickers(a)) keys.add(t);
     for (const o of Object.values(this.rules.overrides)) if (o.ticker) keys.add(o.ticker);
     return [...keys];
   }
@@ -255,6 +415,7 @@ class Portfolio {
       const book = { ...(this.prices?.book ?? {}), ...prices };
       this.prices = { v: 2, fetchedAt: new Date().toISOString(), book, missing };
       await this.#require().write("data/prices", this.prices);
+      this.#scheduleRecord();
       this.#problem("prices", null);
     } catch {
       this.#problem("prices", "Couldn't update prices just now. Showing the last prices we have.");

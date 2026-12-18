@@ -276,7 +276,7 @@ const CHAINS: Record<Kind, PriceProvider[]> = {
 };
 
 /** Caps outbound calls per request (Workers subrequest limit); calls past the cap fail like a network error. */
-function budgeted(f: FetchFn, max: number): FetchFn {
+export function budgeted(f: FetchFn, max: number): FetchFn {
   let n = 0;
   return (input, init) => (++n > max ? Promise.reject(new Error("upstream budget exhausted")) : f(input, init));
 }

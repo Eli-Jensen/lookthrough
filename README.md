@@ -2,14 +2,16 @@
 
 See exactly what you own across all your accounts, compare yourself to people like you, and estimate when you can retire. Your data is end-to-end encrypted, so even the people running the site can't read it.
 
-**Status:** early development (milestone M2: portfolio). Working now, all encrypted in your browser before it's stored:
+**Status:** early development (milestone M3: history, look-through, targets; in progress). Working now, all encrypted in your browser before it's stored:
 
 - Link banks and brokerages through Plaid with **your own free Plaid key** (the server only relays the calls and stores nothing).
 - Upload a positions CSV (Fidelity, E*TRADE, Schwab, Vanguard, or most other layouts).
 - Enter what Plaid can't reach by hand: cash, an investment account by ticker and quantity, TSP, private company stock (vested value at the FMV the company reports), crypto by quantity, a home or car, and loans or cards.
 - See net worth, cash and cash equivalents, what you own by asset class and by tax treatment, every holding merged across accounts, and a review list for anything unclassified, unpriced or out of date. Any holding can be reclassified, including a wrong ticker (SHLDQ → SHLD).
 
-Next: history, ETF look-through and targets (M3).
+- Net worth over time: a point for each day you open the app, with skipped days estimated from public closing prices (shown dashed), plus each asset class's share over time. Every chart has a table view.
+- A target mix per asset class, with how far today's mix is from it (informational; no buy or sell advice).
+- Look-through: your stocks by sector and your largest company exposures, counting the stocks inside your funds (from each fund's latest SEC holdings report) and TSP funds (through index funds that track the same indexes). Linked holdings are valued at today's quote when it's newer than the brokerage's.
 
 > Privacy by design: no real financial data ever lives in this repository. Users' data is encrypted in their own browser before it is stored anywhere.
 
@@ -38,6 +40,17 @@ bun run worker:dev  # API Worker on :8787, for Plaid and live prices (optional)
 | `bun run worker:dev`               | API Worker locally on :8787 (Plaid relay, live prices)                                 |
 
 To use a real Firebase project, copy `.env.example` to `.env.local` and fill it in.
+
+### Fund look-through data
+
+The Sectors page reads `public/funds/index.json`, built from the SEC's N-PORT fund reports. The SEC requires a contact in the User-Agent, so set your own in `.env.local` first (never commit it):
+
+```bash
+echo 'SEC_USER_AGENT="lookthrough personal research <you@example.com>"' >> .env.local
+bun pipeline/funds/build.ts VTI VXUS SCHD   # add any fund tickers; re-run to refresh or add more
+```
+
+The first run looks up each company's SEC industry code, which takes a few minutes; downloads are cached in `pipeline/funds/raw/`. The output is gitignored because a list of funds can say what someone holds; the app loads the whole file at once, so the host never learns which funds a user looks at.
 
 ## License
 
