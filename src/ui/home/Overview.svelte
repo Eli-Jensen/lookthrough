@@ -4,6 +4,7 @@ import { TAX_LABELS, type TaxBucket } from "../../core/portfolio/types";
 import { ago, money, money0, pct } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
 import Allocation from "./Allocation.svelte";
+import Fees from "./Fees.svelte";
 import TargetsDialog from "./TargetsDialog.svelte";
 
 let targetsOpen = $state(false);
@@ -117,6 +118,7 @@ const taxRows = $derived(
       {/if}
     </section>
   </div>
+  <Fees />
 {/if}
 
 <TargetsDialog bind:open={targetsOpen} />

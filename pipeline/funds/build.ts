@@ -7,7 +7,8 @@
 //
 // Needs SEC_USER_AGENT in .env.local (see sec.ts). Downloads are cached in pipeline/funds/raw/.
 // A company's sector comes from its SEC industry code (SIC), matched to the fund's position
-// by company name; see src/core/lookthrough/sectors.ts.
+// by company name; see src/core/lookthrough/sectors.ts. Foreign companies that don't file with
+// the SEC are classified in foreign.ts.
 
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,6 +22,7 @@ import {
   sicSector,
   stockSector,
 } from "../../src/core/lookthrough/sectors";
+import { foreignSector } from "./foreign";
 import { type Nport, parseNport } from "./nport";
 import { cached, get, head, RAW, requireUserAgent } from "./sec";
 
@@ -186,6 +188,7 @@ async function look(ticker: string, r: Nport): Promise<FundLook> {
         if (s !== "unknown") stocksSeen[t] = { s, ...(i ? { i } : {}) };
       }
     }
+    if (s === "unknown") s = foreignSector(x.n);
     seen += x.w;
     if (total > 0) sectors[s] = (sectors[s] ?? 0) + x.w / total;
     if (top.length < TOP) top.push({ n: x.n, ...(t ? { t } : {}), s, ...(i ? { i } : {}), w: round(x.w) });

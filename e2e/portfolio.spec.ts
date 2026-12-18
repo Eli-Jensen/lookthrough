@@ -205,7 +205,16 @@ test("guest: stocks by sector, looking through a fund", async ({ page }) => {
             top: [{ n: "Acme Chips Inc", t: "ACHP", s: "tech", w: 0.1 }],
             count: 3000,
           },
+          VT: {
+            name: "Example World",
+            asOf: "2026-07-31",
+            mix: { stocks: 1, bonds: 0, cash: 0, other: 0 },
+            sectors: { tech: 0.25, health: 0.25, financials: 0.5 },
+            top: [{ n: "Acme Chips Inc", t: "ACHP", s: "tech", w: 0.04 }],
+            count: 10000,
+          },
         },
+        fees: { VTI: 0.0003, VT: 0.0006 },
       },
     }),
   );
@@ -228,7 +237,28 @@ test("guest: stocks by sector, looking through a fund", async ({ page }) => {
   const sectors = page.getByRole("table", { name: "Stocks by sector, largest first" });
   await expect(sectors.getByRole("row", { name: /Technology/ })).toContainText("$2,250");
   await expect(sectors.getByRole("row", { name: /Health care/ })).toContainText("25.0%");
-  await expect(page.getByRole("row", { name: /ACHP/ })).toContainText("VTI $300");
+  await expect(page.getByRole("region", { name: "Largest companies you own" }).last().getByRole("row", { name: /ACHP/ })).toContainText(
+    "VTI $300",
+  );
+
+  // Against VT and hold: 75% tech vs 25%, and half of VT is in financials.
+  const vs = page.getByRole("table", { name: "Your stocks by sector compared with VT" });
+  await expect(vs.getByRole("row", { name: /Technology/ })).toContainText("+50.0");
+  await expect(vs.getByRole("row", { name: /Financial/ })).toContainText("−50.0");
+  await expect(page.getByText(/would have to move to a different sector/)).toContainText("50.0%");
+  await expect(page.getByRole("table", { name: /Companies whose share differs/ }).getByRole("row", { name: /ACHP/ })).toContainText("+6.0");
+  await axe(page);
+  // VTI is all they hold, so there's nothing to change.
+  await page.getByRole("button", { name: /^VTI/ }).click();
+  await expect(page.getByText("your stocks are nearly the same as VTI")).toBeVisible();
+
+  // Yearly fund fees on the Overview: $3,000 at 0.03%.
+  await page.getByRole("link", { name: "Overview" }).click();
+  const fees = page.getByRole("region", { name: "What your funds charge" });
+  await expect(fees).toContainText("$1 a year, 0.03% of the $3,000");
+  await expect(fees).toContainText("VT $2");
+  await fees.getByText("Show each fund").click();
+  await expect(fees.getByRole("row", { name: /VTI/ })).toContainText("$0.90");
   await axe(page);
   done();
 });
