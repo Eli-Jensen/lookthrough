@@ -72,6 +72,12 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 export const isBalanceOnly = (a: Account) =>
   a.type === "investment" && a.source === "plaid" && a.positions.length === 1 && a.positions[0].id === "balance";
 
+/** What makes two positions the same holding: ticker, else Plaid's security id, else the name. */
+export function securityKey(p: Position, rules: Rules): string {
+  const sec = effectiveSecurity(p.security, rules);
+  return normalizeTicker(sec.ticker) ?? (sec.plaidSecurityId ? `id:${sec.plaidSecurityId}` : `name:${(sec.name ?? p.id).toLowerCase()}`);
+}
+
 export function summarize(accounts: readonly (Account & { unpriced?: string[] })[], rules: Rules, on: string): Summary {
   const byClass = Object.fromEntries(ASSET_CLASSES.map((c) => [c, 0])) as Record<AssetClass, number>;
   const byTax: Record<TaxBucket, number> = { cash: 0, brokerage: 0, traditional: 0, roth: 0, hsa: 0, none: 0 };
@@ -121,7 +127,7 @@ export function summarize(accounts: readonly (Account & { unpriced?: string[] })
 
       const sec = effectiveSecurity(p.security, rules);
       const ticker = normalizeTicker(sec.ticker);
-      const key = ticker ?? (sec.plaidSecurityId ? `id:${sec.plaidSecurityId}` : `name:${(sec.name ?? p.id).toLowerCase()}`);
+      const key = securityKey(p, rules);
       let h = merged.get(key);
       if (!h) {
         h = {

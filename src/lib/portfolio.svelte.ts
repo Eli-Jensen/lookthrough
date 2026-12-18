@@ -16,6 +16,7 @@ import {
 import { type LookThrough, lookThrough } from "../core/lookthrough/exposure";
 import type { FundsDoc } from "../core/lookthrough/funds";
 import { emptyRules, type Override, type Rules } from "../core/portfolio/classify";
+import { ACCOUNT_SORTS, type AccountSort, type SettingsDoc } from "../core/portfolio/groups";
 import {
   applyManual,
   latest,
@@ -79,6 +80,7 @@ class Portfolio {
   prices = $state.raw<PricesDoc | null>(null);
   history = $state.raw<HistoryDoc>(emptyHistory());
   targets = $state.raw<TargetsDoc | null>(null);
+  settings = $state.raw<SettingsDoc>({ v: 1 });
   /** What's inside funds (public data, built by pipeline/funds); null until loaded or if absent. */
   funds = $state.raw<FundsDoc | null>(null);
   syncing = $state(false);
@@ -105,13 +107,14 @@ class Portfolio {
   async open(secure: SecureStore) {
     if (this.#secure === secure && this.loaded) return;
     this.#secure = secure;
-    const [acc, rules, plaid, prices, history, targets] = await Promise.all([
+    const [acc, rules, plaid, prices, history, targets, settings] = await Promise.all([
       secure.read<AccountsDoc>("data/accounts"),
       secure.read<Rules>("data/rules"),
       secure.read<PlaidSettings>("data/plaid"),
       secure.read<PricesDoc>("data/prices"),
       secure.read<HistoryDoc>("data/history"),
       secure.read<TargetsDoc>("data/targets"),
+      secure.read<SettingsDoc>("data/settings"),
     ]);
     if (this.#secure !== secure) return; // locked while loading
     this.stored = acc?.accounts ?? [];
@@ -121,6 +124,7 @@ class Portfolio {
     this.prices = prices?.v === 2 ? prices : null;
     this.history = history?.v === 1 ? history : emptyHistory();
     this.targets = targets?.v === 1 ? targets : null;
+    this.settings = settings?.v === 1 ? settings : { v: 1 };
     this.loaded = true;
     void this.#loadFunds();
     // Fill the days since the last visit from the holdings we had then, before syncing changes them.
@@ -140,6 +144,7 @@ class Portfolio {
     this.prices = null;
     this.history = emptyHistory();
     this.targets = null;
+    this.settings = { v: 1 };
     this.problems = [];
     clearTimeout(this.#recordTimer);
   }
@@ -163,6 +168,14 @@ class Portfolio {
   async #saveRules() {
     await this.#require().write("data/rules", this.rules);
     this.#scheduleRecord();
+  }
+
+  /** How accounts are ordered; largest first until you choose. */
+  accountSort = $derived<AccountSort>(ACCOUNT_SORTS.find((x) => x === this.settings.accountSort) ?? "value");
+
+  async setAccountSort(accountSort: AccountSort) {
+    this.settings = { ...this.settings, accountSort };
+    await this.#require().write("data/settings", this.settings);
   }
 
   /** Save a target mix (must add up to 100%), or clear it with null. */
