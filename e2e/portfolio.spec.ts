@@ -125,3 +125,108 @@ test("account: portfolio data in Firestore is ciphertext only", async ({ page })
   for (const secret of ["Acme Widgets", "12345.67", "12,345", "Credit Union"]) expect(server).not.toContain(secret);
   done();
 });
+
+test("guest: a holding entered as a dollar value", async ({ page }) => {
+  const done = watchForProblems(page);
+  await fakePrices(page, PRICES);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try it without an account" }).click();
+  await createVault(page);
+  await confirmSaved(page);
+  await page.getByRole("link", { name: "Add an account" }).click();
+  await page.getByRole("button", { name: "Add by hand" }).click();
+  await page.getByRole("button", { name: /^Investment account/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Add: Investment account" });
+  await dialog.getByLabel("Name").fill("Health savings");
+  await dialog.getByLabel("Ticker 1").fill("VTI");
+  await dialog.getByLabel("Enter holding 1 in").selectOption("dollars");
+  await dialog.getByLabel("Dollar value 1").fill("5,432.10");
+  await expect(dialog.getByText("A dollar value moves with the ticker's price")).toBeVisible();
+  await axe(page);
+  await dialog.getByRole("button", { name: "Add account" }).click();
+  await expect(page.getByRole("status")).toHaveText("Account added.");
+  await expect(page.getByRole("button", { name: /Health savings.*\$5,432\.10/ })).toBeVisible();
+
+  // Editing shows the dollar value it was entered as.
+  await page.getByRole("button", { name: /^Health savings/ }).click();
+  const edit = page.getByRole("dialog", { name: /Health savings/ });
+  await edit.getByRole("button", { name: "Update values" }).click();
+  await expect(edit.getByLabel("Enter holding 1 in")).toHaveValue("dollars");
+  await expect(edit.getByLabel("Dollar value 1")).toHaveValue("5432.1");
+  done();
+});
+
+test("guest: private shares you own, with what you paid", async ({ page }) => {
+  const done = watchForProblems(page);
+  await fakePrices(page, PRICES);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try it without an account" }).click();
+  await createVault(page);
+  await confirmSaved(page);
+  await page.getByRole("link", { name: "Add an account" }).click();
+  await page.getByRole("button", { name: "Add by hand" }).click();
+  await page.getByRole("button", { name: /^Private company stock/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Add: Private company stock" });
+  await dialog.getByLabel("Company").fill("Acme Widgets");
+  await dialog.getByLabel("FMV per share").fill("4");
+  await expect(dialog.getByLabel("Type")).toHaveValue("shares");
+  await expect(dialog.getByLabel("Vesting start")).toHaveCount(0); // owned shares don't vest
+  await dialog.getByLabel("Number of shares").fill("1000");
+  await dialog.getByLabel(/Total cost/).fill("2,500");
+  await axe(page);
+  await dialog.getByRole("button", { name: "Add account" }).click();
+  await expect(page.getByRole("status")).toHaveText("Account added.");
+  await expect(page.getByRole("button", { name: /Acme Widgets.*\$4,000\.00/ })).toBeVisible();
+
+  await page.getByRole("link", { name: "Holdings" }).click();
+  const row = page.getByRole("region", { name: "Holdings" }).getByRole("row", { name: /Acme Widgets/ });
+  await expect(row).toContainText("$2,500.00");
+  await expect(row).toContainText("+$1,500.00 (+60.0%)");
+  await axe(page);
+  done();
+});
+
+test("guest: stocks by sector, looking through a fund", async ({ page }) => {
+  const done = watchForProblems(page);
+  await fakePrices(page, PRICES);
+  await page.route("**/funds/index.json", (route) =>
+    route.fulfill({
+      json: {
+        v: 1,
+        built: "2026-12-17",
+        funds: {
+          VTI: {
+            name: "Example Total Market",
+            asOf: "2026-09-30",
+            mix: { stocks: 1, bonds: 0, cash: 0, other: 0 },
+            sectors: { tech: 0.75, health: 0.25 },
+            top: [{ n: "Acme Chips Inc", t: "ACHP", s: "tech", w: 0.1 }],
+            count: 3000,
+          },
+        },
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try it without an account" }).click();
+  await createVault(page);
+  await confirmSaved(page);
+  await page.getByRole("link", { name: "Add an account" }).click();
+  await page.getByRole("button", { name: "Add by hand" }).click();
+  await page.getByRole("button", { name: /^Investment account/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Add: Investment account" });
+  await dialog.getByLabel("Name").fill("Brokerage");
+  await dialog.getByLabel("Ticker 1").fill("VTI");
+  await dialog.getByLabel("Quantity 1").fill("10"); // $3,000
+  await dialog.getByRole("button", { name: "Add account" }).click();
+  await expect(page.getByRole("status")).toHaveText("Account added.");
+
+  await page.getByRole("link", { name: "Sectors" }).click();
+  await expect(page.getByRole("heading", { name: "Stocks by sector" })).toBeVisible();
+  const sectors = page.getByRole("table", { name: "Stocks by sector, largest first" });
+  await expect(sectors.getByRole("row", { name: /Technology/ })).toContainText("$2,250");
+  await expect(sectors.getByRole("row", { name: /Health care/ })).toContainText("25.0%");
+  await expect(page.getByRole("row", { name: /ACHP/ })).toContainText("VTI $300");
+  await axe(page);
+  done();
+});

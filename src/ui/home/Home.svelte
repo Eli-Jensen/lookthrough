@@ -4,14 +4,18 @@ import { onMount } from "svelte";
 import { app } from "../../lib/app.svelte";
 import { portfolio } from "../../lib/portfolio.svelte";
 import Accounts from "./Accounts.svelte";
+import History from "./History.svelte";
 import Holdings from "./Holdings.svelte";
 import Overview from "./Overview.svelte";
 import Review from "./Review.svelte";
+import Sectors from "./Sectors.svelte";
 
-type Section = "overview" | "holdings" | "accounts" | "review";
+type Section = "overview" | "holdings" | "sectors" | "history" | "accounts" | "review";
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "holdings", label: "Holdings" },
+  { id: "sectors", label: "Sectors" },
+  { id: "history", label: "History" },
   { id: "accounts", label: "Accounts" },
   { id: "review", label: "Review" },
 ];
@@ -60,6 +64,10 @@ const reviewCount = $derived(portfolio.summary.review.length);
   <Overview />
 {:else if section === "holdings"}
   <Holdings />
+{:else if section === "sectors"}
+  <Sectors />
+{:else if section === "history"}
+  <History />
 {:else if section === "accounts"}
   <Accounts />
 {:else}

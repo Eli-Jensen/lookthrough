@@ -85,6 +85,21 @@ describe("summarize", () => {
   });
 });
 
+describe("cost basis", () => {
+  test("adds up across accounts, and is dropped when any part lacks one", () => {
+    const s = summarize(
+      [
+        acct("a", [pos("1", "VTI", 600, { costBasis: 500 }), pos("2", "SGOV", 300, { costBasis: 300 })]),
+        acct("b", [pos("1", "VTI", 400, { costBasis: 350.004 }), pos("2", "SGOV", 100)]),
+      ],
+      emptyRules(),
+      "2026-12-17",
+    );
+    expect(s.holdings.find((h) => h.key === "VTI")!.costBasis).toBe(850);
+    expect(s.holdings.find((h) => h.key === "SGOV")!.costBasis).toBeUndefined();
+  });
+});
+
 describe("display", () => {
   test("readable tickers", () => {
     expect(displayTicker("TSP:C")).toBe("TSP C Fund");

@@ -4,6 +4,9 @@ import { TAX_LABELS, type TaxBucket } from "../../core/portfolio/types";
 import { ago, money, money0, pct } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
 import Allocation from "./Allocation.svelte";
+import TargetsDialog from "./TargetsDialog.svelte";
+
+let targetsOpen = $state(false);
 
 const s = $derived(portfolio.summary);
 const empty = $derived(portfolio.stored.length === 0);
@@ -85,9 +88,14 @@ const taxRows = $derived(
 
   <div class="mt-6 grid gap-6 lg:grid-cols-[3fr_2fr]">
     <section aria-labelledby="alloc" class="card">
-      <h2 id="alloc" class="text-xl font-semibold">What you own</h2>
+      <div class="flex flex-wrap items-baseline justify-between gap-x-4">
+        <h2 id="alloc" class="text-xl font-semibold">What you own</h2>
+        <button type="button" class="btn-link text-sm" onclick={() => (targetsOpen = true)}>
+          {portfolio.targets ? "Edit target mix" : "Set a target mix"}
+        </button>
+      </div>
       <p class="hint mt-1">Share of {money(s.assets)} in assets. Funds that mix classes are split by their allocation.</p>
-      <div class="mt-4"><Allocation byClass={s.byClass} total={s.assets} /></div>
+      <div class="mt-4"><Allocation byClass={s.byClass} total={s.assets} targets={portfolio.targets} /></div>
     </section>
 
     <section aria-labelledby="tax" class="card">
@@ -110,3 +118,5 @@ const taxRows = $derived(
     </section>
   </div>
 {/if}
+
+<TargetsDialog bind:open={targetsOpen} />

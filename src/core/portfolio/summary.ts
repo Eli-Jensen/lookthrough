@@ -21,6 +21,8 @@ export interface HoldingRow {
   name?: string;
   value: number;
   quantity?: number;
+  /** Total cost basis, when every position merged into this row has one. */
+  costBasis?: number;
   mix: Mix;
   how: Classified["how"];
   note?: string;
@@ -128,6 +130,7 @@ export function summarize(accounts: readonly (Account & { unpriced?: string[] })
           name: sec.name,
           value: 0,
           quantity: p.quantity === undefined ? undefined : 0,
+          costBasis: p.costBasis === undefined ? undefined : 0,
           mix: c.mix,
           how: c.how,
           note: c.note,
@@ -139,6 +142,7 @@ export function summarize(accounts: readonly (Account & { unpriced?: string[] })
       }
       h.value += p.value;
       if (h.quantity !== undefined) h.quantity = p.quantity === undefined ? undefined : h.quantity + p.quantity;
+      if (h.costBasis !== undefined) h.costBasis = p.costBasis === undefined ? undefined : h.costBasis + p.costBasis;
       h.name ??= sec.name;
       const same = h.accounts.find((x) => x.id === a.id); // e.g. a TSP fund's Roth and traditional parts
       if (same) same.value += p.value;
@@ -157,7 +161,12 @@ export function summarize(accounts: readonly (Account & { unpriced?: string[] })
   }
 
   const holdings = [...merged.values()]
-    .map((h) => ({ ...h, value: round2(h.value), accounts: h.accounts.sort((x, y) => y.value - x.value) }))
+    .map((h) => ({
+      ...h,
+      value: round2(h.value),
+      ...(h.costBasis !== undefined ? { costBasis: round2(h.costBasis) } : {}),
+      accounts: h.accounts.sort((x, y) => y.value - x.value),
+    }))
     .sort((x, y) => y.value - x.value);
   for (const h of holdings) {
     if (h.how === "unknown" && !h.key.startsWith("id:balance-"))

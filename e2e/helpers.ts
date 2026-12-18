@@ -105,3 +105,18 @@ export async function serverDump(email: string): Promise<string> {
   const get = async (path: string) => (await fetch(`${base}/${path}`, { headers: { Authorization: "Bearer owner" } })).text();
   return [await get("meta/vault"), await get("data"), await get("snapshots")].join("\n");
 }
+
+/** Stands in for the Worker's /history endpoint (daily closes) in e2e runs. */
+export async function fakeHistory(page: Page, series: Record<string, [string, number][]>) {
+  await page.route(
+    (url) => url.port === "8787" && url.pathname === "/history",
+    (route) => {
+      const symbols = (new URL(route.request().url()).searchParams.get("symbols") ?? "").split(",").filter(Boolean);
+      const history = Object.fromEntries(symbols.filter((s) => series[s]).map((s) => [s, series[s]]));
+      return route.fulfill({
+        json: { history, missing: symbols.filter((s) => !series[s]) },
+        headers: { "Access-Control-Allow-Origin": "*" },
+      });
+    },
+  );
+}

@@ -98,6 +98,12 @@ Headers come from [`scripts/write-headers.ts`](../scripts/write-headers.ts) (Clo
 
 **Live check of the price sources (2026-12-15, local Worker).** Yahoo Finance answered for stocks, ETFs and mutual funds, and its instrument type now comes back with each price (`kind`), so stocks from a file or manual entry are classified without Plaid. CoinGecko answered for XMR. tsp.gov returned nothing, as in M0, so TSP accounts are entered as dollar balances that move with index funds tracking the same indexes (C → SPY, S → VXF, I → VXUS, F → AGG, G flat; L funds blend these by their published mix) and are marked as estimates until the next update. Stooq (fallback) wasn't exercised.
 
+## History and targets (M3)
+
+**Price history** ([`worker/src/history.ts`](../worker/src/history.ts), `GET /history?symbols=…`). **Passes through:** up to 60 ticker symbols, forwarded to Yahoo Finance for one year of daily closes. TSP symbols are refused (no feed) and money-market funds are skipped ($1.00 by rule). **Stored:** the public series, per symbol for 6 hours in isolate memory. **Logged:** nothing. Same `Origin` rule and upstream budget as `/prices`.
+
+**In the vault.** `data/history` holds one small point per day (net worth, assets, owed, dollars per asset class; no holdings or account names) in a single encrypted document, so a visit costs one read and at most one write. Points are kept daily for a year, weekly to five years, monthly after that. Days between visits are estimated in the browser: the holdings from the last visit priced at each day's close, with linked positions moving with their ticker and accounts linked later left out. Those points are flagged as estimates and never overwrite a real one. `data/targets` holds the target mix. `e2e/history.spec.ts` covers both.
+
 ## Open items (later milestones)
 
 - Pin Trusted Types policy names and confirm the CSP against the production Google sign-in path (first real deploy).

@@ -25,6 +25,14 @@ const classText = (h: HoldingRow) => {
     .map(([c, w]) => `${Math.round(w * 100)}% ${CLASS_LABELS[c]}`)
     .join(", ");
 };
+const hasCost = $derived(s.holdings.some((h) => h.costBasis !== undefined));
+const gain = (h: HoldingRow) => {
+  if (h.costBasis === undefined) return "–";
+  const g = h.value - h.costBasis;
+  const sign = g > 0.005 ? "+" : g < -0.005 ? "−" : "";
+  const rate = h.costBasis > 0 ? ` (${sign}${Math.abs((g / h.costBasis) * 100).toFixed(1)}%)` : "";
+  return `${sign}${money(Math.abs(g))}${rate}`;
+};
 const firstClass = (h: HoldingRow) => (Object.entries(h.mix).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))[0]?.[0] ?? "other") as AssetClass;
 </script>
 
@@ -49,6 +57,10 @@ const firstClass = (h: HoldingRow) => (Object.entries(h.mix).sort((a, b) => (b[1
           <th scope="col" class="py-2 pr-3 font-medium">Class</th>
           <th scope="col" class="py-2 pr-3 text-right font-medium">Quantity</th>
           <th scope="col" class="py-2 pr-3 text-right font-medium">Value</th>
+          {#if hasCost}
+            <th scope="col" class="py-2 pr-3 text-right font-medium">Cost</th>
+            <th scope="col" class="py-2 pr-3 text-right font-medium">Gain</th>
+          {/if}
           <th scope="col" class="py-2 text-right font-medium">Share</th>
         </tr>
       </thead>
@@ -70,10 +82,14 @@ const firstClass = (h: HoldingRow) => (Object.entries(h.mix).sort((a, b) => (b[1
             </td>
             <td class="py-2.5 pr-3 text-right tabular-nums" data-label="Quantity">{h.quantity === undefined ? "–" : qty(h.quantity)}</td>
             <td class="py-2.5 pr-3 text-right tabular-nums" data-label="Value">{money(h.value)}</td>
+            {#if hasCost}
+              <td class="py-2.5 pr-3 text-right tabular-nums" data-label="Cost">{h.costBasis === undefined ? "–" : money(h.costBasis)}</td>
+              <td class="py-2.5 pr-3 text-right tabular-nums" data-label="Gain">{gain(h)}</td>
+            {/if}
             <td class="py-2.5 text-right tabular-nums text-muted" data-label="Share">{pct(h.value, s.assets)}</td>
           </tr>
         {:else}
-          <tr><td colspan="5" class="py-6 text-center text-muted">{filter ? "No holdings match." : "No holdings yet."}</td></tr>
+          <tr><td colspan={hasCost ? 7 : 5} class="py-6 text-center text-muted">{filter ? "No holdings match." : "No holdings yet."}</td></tr>
         {/each}
       </tbody>
     </table>

@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { type HoldingsResponse, mapItem, PlaidApiError, type PlaidCall, type PlaidItem, syncAll, taxBucketFor } from "./plaid";
+import {
+  type HoldingsResponse,
+  liveTickers,
+  mapItem,
+  PlaidApiError,
+  type PlaidCall,
+  type PlaidItem,
+  repriceLive,
+  syncAll,
+  taxBucketFor,
+} from "./plaid";
+import type { Account, Position, PriceBook } from "./types";
 
 // Synthetic responses in Plaid's shape. Values are made up.
 const item: PlaidItem = {
@@ -109,5 +120,60 @@ describe("sync", () => {
       { id: "balance", security: { name: "Rollover IRA …1234 balance", plaidSecurityId: "balance-acc-ira" }, value: 1110 },
     ]);
     expect(r.accounts[0].plaid?.holdingsShared).toBe(true);
+  });
+});
+
+describe("live prices for linked holdings", () => {
+  const pos = (ticker: string, quantity: number, price: number, extra: Partial<Position> = {}): Position => ({
+    id: ticker,
+    security: { ticker, plaidType: "etf" },
+    quantity,
+    price,
+    priceAsOf: "2026-12-16",
+    value: quantity * price,
+    ...extra,
+  });
+  const account = (positions: Position[]): Account => ({
+    id: "p1",
+    name: "Brokerage",
+    institution: "Test",
+    source: "plaid",
+    type: "investment",
+    taxBucket: "brokerage",
+    asOf: "2026-12-16",
+    positions,
+  });
+  const book: PriceBook = {
+    VTI: { price: 309, asOf: "2026-12-17", source: "t" },
+    OLD: { price: 50, asOf: "2026-12-16", source: "t" },
+    ODD: { price: 1, asOf: "2026-12-17", source: "t" },
+    SPAXX: { price: 1, asOf: "2026-12-17", source: "t", kind: "moneymarket" },
+  };
+
+  test("a newer quote revalues the shares; same-day, far-off and cash ones don't", () => {
+    const a = account([
+      pos("VTI", 10, 300),
+      pos("OLD", 10, 49),
+      pos("ODD", 10, 40), // 40x away: a different security behind the ticker
+      pos("SPAXX", 500, 1, { security: { ticker: "SPAXX", plaidType: "mutual fund" } }),
+      pos("SGOV", 10, 100, { security: { ticker: "SGOV", plaidType: "etf", plaidCashEquivalent: true } }),
+    ]);
+    const r = repriceLive(a, book);
+    expect(r.positions.map((p) => [p.id, p.value])).toEqual([
+      ["VTI", 3090],
+      ["OLD", 490],
+      ["ODD", 400],
+      ["SPAXX", 500],
+      ["SGOV", 1000],
+    ]);
+    expect(r.positions[0].priceAsOf).toBe("2026-12-17");
+    expect(liveTickers(a)).toEqual(["VTI", "OLD", "ODD", "SPAXX"]);
+  });
+
+  test("manual accounts and unchanged accounts come back as they were", () => {
+    const a = account([pos("OLD", 1, 50)]);
+    expect(repriceLive(a, book)).toBe(a);
+    const m = { ...account([pos("VTI", 1, 300)]), source: "manual" as const };
+    expect(repriceLive(m, book)).toBe(m);
   });
 });

@@ -52,3 +52,19 @@ export async function fetchPrices(symbols: string[]): Promise<{ prices: PriceBoo
   }
   return { prices: out, missing };
 }
+
+/** A year of daily closes per symbol (public data; only the symbols are sent). */
+export async function fetchHistory(symbols: string[]): Promise<Record<string, [string, number][]>> {
+  const out: Record<string, [string, number][]> = {};
+  const unique = [...new Set(symbols)].sort();
+  for (let i = 0; i < unique.length; i += 60) {
+    const chunk = unique.slice(i, i + 60);
+    const res = await fetch(`${API_ORIGIN}/history?symbols=${chunk.map(encodeURIComponent).join(",")}`, {
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+    if (!res.ok) throw new Error(`Price history error (${res.status})`);
+    Object.assign(out, ((await res.json()) as { history: Record<string, [string, number][]> }).history);
+  }
+  return out;
+}

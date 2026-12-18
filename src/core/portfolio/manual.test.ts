@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { type Grant, latest, type ManualSpec, materialize, monthsBetween, priceKeys, staleness, vestedQuantity } from "./manual";
+import {
+  type Grant,
+  latest,
+  type ManualSpec,
+  materialize,
+  monthsBetween,
+  priceKeys,
+  staleness,
+  unstampedValueTickers,
+  vestedQuantity,
+} from "./manual";
 
 const prices = {
   VTI: { price: 300, asOf: "2026-12-14", source: "test" },
@@ -213,5 +223,62 @@ describe("investment entries", () => {
     expect(
       priceKeys({ template: "investment", history: [{ date: "2026-12-14", holdings: [{ ticker: "912828ZZ9", quantity: 1, value: 1 }] }] }),
     ).toEqual([]);
+  });
+});
+
+describe("holdings entered as a dollar value", () => {
+  const spec = (h: Record<string, unknown>): ManualSpec => ({
+    template: "investment",
+    history: [{ date: "2026-12-14", holdings: [{ ticker: "VTI", ...h }] }],
+  });
+
+  test("move with the ticker from the price they were entered at", () => {
+    const m = materialize(spec({ value: 1000, valuePrice: 250 }), prices);
+    expect(m.positions[0].value).toBe(1200); // VTI went 250 → 300
+    expect(m.positions[0].price).toBe(300);
+    expect(m.unpriced).toEqual([]);
+  });
+
+  test("stay as entered until they have an entry price", () => {
+    expect(materialize(spec({ value: 1000 }), prices).positions[0].value).toBe(1000);
+  });
+
+  test("stay as entered and are flagged when the ticker has no price today", () => {
+    const m = materialize(spec({ value: 1000, valuePrice: 250 }), {});
+    expect(m.positions[0].value).toBe(1000);
+    expect(m.unpriced).toEqual(["VTI"]);
+  });
+
+  test("need a stamp only when they have a quoted ticker and no entry price yet", () => {
+    expect(unstampedValueTickers(spec({ value: 1000 }))).toEqual(["VTI"]);
+    expect(unstampedValueTickers(spec({ value: 1000, valuePrice: 250 }))).toEqual([]);
+    expect(unstampedValueTickers(spec({ quantity: 3 }))).toEqual([]);
+    expect(
+      unstampedValueTickers({ template: "investment", history: [{ date: "2026-12-14", holdings: [{ ticker: "912828ZZ9", value: 1 }] }] }),
+    ).toEqual([]);
+  });
+});
+
+describe("private shares you own", () => {
+  test("count in full at the FMV and carry their total cost", () => {
+    const spec: ManualSpec = {
+      template: "private",
+      company: "Acme Widgets",
+      grants: [{ id: "s", type: "shares", quantity: 1000, vestStart: "2026-12-17", cliffMonths: 0, vestMonths: 0, cost: 2500 }],
+      history: [{ date: "2026-12-17", fmv: 4, source: "409a" }],
+    };
+    const m = materialize(spec, {}, "2026-12-17");
+    expect(m.positions.map((p) => [p.quantity, p.value, p.costBasis])).toEqual([[1000, 4000, 2500]]);
+    expect(m.unvestedValue).toBe(0);
+  });
+
+  test("RSUs still vesting don't get a cost basis", () => {
+    const spec: ManualSpec = {
+      template: "private",
+      company: "Acme Widgets",
+      grants: [{ id: "r", type: "rsu", quantity: 4800, vestStart: "2024-01-15", cliffMonths: 12, vestMonths: 48, cost: 1 }],
+      history: [{ date: "2026-01-01", fmv: 5, source: "409a" }],
+    };
+    expect(materialize(spec, {}, "2026-01-20").positions[0].costBasis).toBeUndefined();
   });
 });

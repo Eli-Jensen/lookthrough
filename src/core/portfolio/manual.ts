@@ -25,6 +25,11 @@ export interface ManualHolding {
   price?: number;
   /** Fallback value when there's no quantity (e.g. a fund only shown as a balance). */
   value?: number;
+  /**
+   * For a dollar value entered without a quantity: the ticker's price when it was entered.
+   * The value then moves with the ticker (value × live price ÷ this price).
+   */
+  valuePrice?: number;
 }
 export interface InvestmentEntry extends Dated {
   holdings: ManualHolding[];
@@ -109,6 +114,8 @@ export interface Grant {
   /** Total vesting period in months; 0 means fully vested. Vests monthly after the cliff. */
   vestMonths: number;
   label?: string;
+  /** Shares you own: what you paid for all of them, in total (their cost basis). */
+  cost?: number;
 }
 export type FmvSource = "409a" | "preferred" | "tender" | "other";
 export interface PrivateEntry extends Dated {
@@ -175,7 +182,7 @@ export const TEMPLATES: Record<TemplateId, TemplateInfo> = {
   tsp: {
     id: "tsp",
     label: "TSP",
-    hint: "Thrift Savings Plan shares per fund (G, F, C, S, I, L funds).",
+    hint: "Thrift Savings Plan balance per fund (G, F, C, S, I, L funds), as tsp.gov shows it.",
     type: "investment",
     taxBucket: "traditional",
     staleAfterDays: 92,
@@ -295,8 +302,12 @@ export function materialize(spec: ManualSpec, prices: PriceBook, on?: string): M
           price = live.price;
           priceAsOf = live.asOf;
           value = h.quantity * live.price * scale;
+        } else if (live && h.quantity === undefined && h.value !== undefined && h.valuePrice) {
+          price = live.price;
+          priceAsOf = live.asOf;
+          value = (h.value * live.price) / h.valuePrice;
         } else {
-          if (ticker && h.quantity !== undefined && livePriced(ticker)) unpriced.push(ticker);
+          if (ticker && (h.quantity !== undefined || h.valuePrice) && livePriced(ticker)) unpriced.push(ticker);
           price = h.price;
           priceAsOf = h.price !== undefined ? e.date : undefined;
           value = h.value ?? (h.quantity !== undefined && h.price !== undefined ? h.quantity * h.price : 0);
@@ -381,6 +392,7 @@ export function materialize(spec: ManualSpec, prices: PriceBook, on?: string): M
           price: each,
           priceAsOf: e.date,
           value: round2(vested * each),
+          ...(g.cost !== undefined && vested === g.quantity ? { costBasis: round2(g.cost) } : {}),
           fixedMix: { private: 1 },
           illiquid: true,
         });
@@ -434,6 +446,19 @@ export const GRANT_LABELS: Record<GrantType, string> = {
   iso: "ISOs",
   nso: "NSOs",
 };
+/** Tickers of dollar-value holdings in the latest investment entry that still need an entry price. */
+export function unstampedValueTickers(spec: ManualSpec): string[] {
+  if (spec.template !== "investment") return [];
+  const e = latest(spec.history);
+  if (!e) return [];
+  const out = new Set<string>();
+  for (const h of e.holdings) {
+    const t = normalizeTicker(h.ticker);
+    if (t && livePriced(t) && h.quantity === undefined && h.value !== undefined && !h.valuePrice) out.add(t);
+  }
+  return [...out];
+}
+
 /** A CUSIP (bonds, CDs, Treasuries) has no free live quote: its value comes from the entry. */
 const CUSIP = /^[0-9]{3}[0-9A-Z]{5}[0-9]$/;
 const livePriced = (ticker: string) => !CUSIP.test(ticker);

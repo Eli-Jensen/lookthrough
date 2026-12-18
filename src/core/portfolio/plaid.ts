@@ -1,7 +1,7 @@
 // Turns Plaid API responses into Accounts, and runs a sync over every linked Item.
 // The network call is injected (the browser goes through our stateless relay), so this file is pure.
 
-import type { Account, AccountType, Position, TaxBucket } from "./types";
+import type { Account, AccountType, Position, PriceBook, TaxBucket } from "./types";
 import { normalizeTicker } from "./types";
 
 export type PlaidEnv = "sandbox" | "production";
@@ -61,6 +61,10 @@ interface PSecurity {
   type?: string | null;
   subtype?: string | null;
   is_cash_equivalent?: boolean | null;
+  /** FactSet economic sector, e.g. "Technology Services"; "Miscellaneous" for funds. */
+  sector?: string | null;
+  /** FactSet industry, e.g. "Medical Specialties". */
+  industry?: string | null;
 }
 interface PHolding {
   account_id: string;
@@ -195,6 +199,8 @@ export function mapItem({ item, accounts, holdings, liabilities, on }: MapInput)
               plaidType: s?.type ?? undefined,
               plaidSubtype: s?.subtype ?? undefined,
               plaidCashEquivalent: s?.is_cash_equivalent ?? undefined,
+              plaidSector: s?.sector ?? undefined,
+              plaidIndustry: s?.industry ?? undefined,
             },
             quantity: h.quantity,
             price: h.institution_price ?? undefined,
@@ -316,4 +322,49 @@ export async function syncAll(call: PlaidCall, items: PlaidItem[], previous: Acc
     }
   }
   return { accounts: out, items: nextItems, errors };
+}
+
+// ---- live prices for linked holdings -----------------------------------------------------
+// Brokerages report holdings at their last close (often yesterday's), so on a big market day a
+// linked account lags. When a public quote is newer, value the shares at it instead.
+
+const CUSIP_TICKER = /^[0-9]{3}[0-9A-Z]{5}[0-9]$/;
+const NOT_REPRICED = new Set(["cash", "fixed income", "derivative", "cryptocurrency"]);
+
+/** Tickers of linked holdings that can take a live quote. */
+export function liveTickers(a: Account): string[] {
+  if (a.source !== "plaid") return [];
+  return a.positions.filter(repriceable).map((p) => normalizeTicker(p.security.ticker)!);
+}
+
+function repriceable(p: Position): boolean {
+  const t = normalizeTicker(p.security.ticker);
+  return (
+    !!t &&
+    !CUSIP_TICKER.test(t) &&
+    !t.startsWith("CUR:") &&
+    !p.security.plaidCashEquivalent &&
+    !NOT_REPRICED.has(p.security.plaidType ?? "") &&
+    !!p.quantity
+  );
+}
+
+/**
+ * A linked account with its holdings valued at quotes newer than the brokerage's price. A
+ * quote more than 2x away from the brokerage's value is ignored (probably a different security
+ * behind the same ticker), as are money markets.
+ */
+export function repriceLive(a: Account, book: PriceBook): Account {
+  if (a.source !== "plaid") return a;
+  let changed = false;
+  const positions = a.positions.map((p) => {
+    if (!repriceable(p)) return p;
+    const live = book[normalizeTicker(p.security.ticker)!];
+    if (!live || live.kind === "moneymarket" || (p.priceAsOf && live.asOf <= p.priceAsOf)) return p;
+    const value = Math.round(p.quantity! * live.price * 100) / 100;
+    if (p.value > 0 && (value / p.value > 2 || value / p.value < 0.5)) return p;
+    changed = true;
+    return { ...p, price: live.price, priceAsOf: live.asOf, value };
+  });
+  return changed ? { ...a, positions } : a;
 }
