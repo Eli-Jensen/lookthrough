@@ -8,8 +8,19 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Who may use this deployment at all: config/access, which only the project owner can
+    // write (from the Firebase console; no client rule reaches it). Fail-closed: with no such
+    // document nobody gets in. { everyone: true } opens it to any signed-in Google account;
+    // otherwise { emails: ["you@example.com", …] } lists the verified addresses allowed.
+    function isAllowed() {
+      let access = get(/databases/$(database)/documents/config/access).data;
+      return access.get('everyone', false) == true
+        || (request.auth.token.email_verified == true
+            && request.auth.token.email in access.get('emails', []));
+    }
+
     function isOwner(uid) {
-      return request.auth != null && request.auth.uid == uid;
+      return request.auth != null && request.auth.uid == uid && isAllowed();
     }
 
     // base64url without padding

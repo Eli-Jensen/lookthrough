@@ -39,7 +39,7 @@ bun run worker:dev  # API Worker on :8787, for Plaid and live prices (optional)
 | `bun run build && bun run preview` | production build served with the real security headers (port 5209)                     |
 | `bun run worker:dev`               | API Worker locally on :8787 (Plaid relay, live prices)                                 |
 
-To use a real Firebase project, copy `.env.example` to `.env.local` and fill it in.
+To host your own copy (Cloudflare Pages + Workers, Firebase; free plans, sign-in limited to the accounts you list), follow [docs/hosting.md](docs/hosting.md).
 
 ### Fund look-through data
 

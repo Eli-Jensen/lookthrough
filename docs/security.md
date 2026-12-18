@@ -104,6 +104,18 @@ Headers come from [`scripts/write-headers.ts`](../scripts/write-headers.ts) (Clo
 
 **In the vault.** `data/history` holds one small point per day (net worth, assets, owed, dollars per asset class; no holdings or account names) in a single encrypted document, so a visit costs one read and at most one write. Points are kept daily for a year, weekly to five years, monthly after that. Days between visits are estimated in the browser: the holdings from the last visit priced at each day's close, with linked positions moving with their ticker and accounts linked later left out. Those points are flagged as estimates and never overwrite a real one. `data/targets` holds the target mix. `e2e/history.spec.ts` covers both.
 
+## Access control for a hosted copy (M4)
+
+- **Fail-closed allow list, kept out of the repo.** Firestore rules admit a user only if `config/access`
+  (writable only from the Firebase console) lists their verified email, or sets `everyone: true`. With no
+  such document nobody gets in. Tests: `tests/emulator/firestore.rules.test.ts`.
+- **The API Worker checks the same thing.** Every route but `/health` needs a Firebase ID token
+  (`Authorization: Bearer`), verified against Google's published RS256 keys: signature, `aud`/`iss` = this
+  project, expiry, verified email on the `ALLOWED_EMAILS` secret. No project id or no list means no
+  access; the `demo-` emulator project is exempt because its tokens are unsigned. Tests: `worker/src/auth.test.ts`.
+- **The fund list isn't public.** A hosted build drops `funds/index.json` from the static site; the Worker
+  serves it from KV behind the check above.
+
 ## Open items (later milestones)
 
 - Pin Trusted Types policy names and confirm the CSP against the production Google sign-in path (first real deploy).

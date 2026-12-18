@@ -11,6 +11,8 @@
     "bench:argon2": "bun scripts/bench-argon2.ts",
     "dev": "vite",
     "build": "vite build && bun scripts/write-headers.ts",
+    "build:hosted": "bun --env-file=.env.hosted.local scripts/deploy.ts build",
+    "deploy": "bun --env-file=.env.hosted.local scripts/deploy.ts",
     "preview": "bun scripts/serve-dist.ts",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc --noEmit",
     "test:emulator": "firebase emulators:exec --only firestore,auth --project demo-lookthrough \"bun test tests/emulator\"",

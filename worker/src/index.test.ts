@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { app } from "./index";
 
-const env = { ALLOWED_ORIGINS: "https://lookthrough.example, http://localhost:5209" };
+const env = { ALLOWED_ORIGINS: "https://lookthrough.example, http://localhost:5209", FIREBASE_PROJECT_ID: "demo-lookthrough" };
 const req = (path: string, init: RequestInit = {}) => app.request(path, init, env);
 
 describe("worker", () => {

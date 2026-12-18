@@ -3,7 +3,7 @@ import { clearHistoryCache, setHistoryClock } from "./history";
 import { app } from "./index";
 import { setFetch } from "./outbound";
 
-const env = { ALLOWED_ORIGINS: "https://lookthrough.example" };
+const env = { ALLOWED_ORIGINS: "https://lookthrough.example", FIREBASE_PROJECT_ID: "demo-lookthrough" };
 const NOW = Date.UTC(2026, 11, 15, 18);
 const day = (d: string) => Date.parse(`${d}T19:30:00Z`) / 1000; // 14:30 New York
 

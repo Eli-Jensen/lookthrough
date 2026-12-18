@@ -7,6 +7,7 @@ const chrome = ci ? {} : { channel: "chrome" as const };
 
 export default defineConfig({
   testDir: "e2e",
+  globalSetup: "./e2e/global-setup.ts",
   fullyParallel: true,
   forbidOnly: ci,
   retries: ci ? 1 : 0,

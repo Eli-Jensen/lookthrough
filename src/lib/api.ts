@@ -1,18 +1,25 @@
 // Calls to our API Worker. The Plaid relay forwards each request to Plaid and stores nothing;
 // the price proxy only ever sees ticker symbols (shared, cached, public data).
 
+import type { FundsDoc } from "../core/lookthrough/funds";
 import { PlaidApiError, type PlaidSettings } from "../core/portfolio/plaid";
 import type { PriceBook } from "../core/portfolio/types";
-import { usingEmulators } from "./firebase";
+import { auth, usingEmulators } from "./firebase";
 
 export const API_ORIGIN: string = import.meta.env.VITE_API_ORIGIN || (usingEmulators ? "http://127.0.0.1:8787" : "");
+
+/** The hosted API only answers allowed accounts: send the Google sign-in's ID token. */
+async function authHeader(): Promise<Record<string, string>> {
+  const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(API_ORIGIN + path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(await authHeader()) },
       body: JSON.stringify(body),
       credentials: "omit",
       referrerPolicy: "no-referrer",
@@ -42,6 +49,7 @@ export async function fetchPrices(symbols: string[]): Promise<{ prices: PriceBoo
   for (let i = 0; i < unique.length; i += 100) {
     const chunk = unique.slice(i, i + 100);
     const res = await fetch(`${API_ORIGIN}/prices?symbols=${chunk.map(encodeURIComponent).join(",")}`, {
+      headers: await authHeader(),
       credentials: "omit",
       referrerPolicy: "no-referrer",
     });
@@ -60,6 +68,7 @@ export async function fetchHistory(symbols: string[]): Promise<Record<string, [s
   for (let i = 0; i < unique.length; i += 60) {
     const chunk = unique.slice(i, i + 60);
     const res = await fetch(`${API_ORIGIN}/history?symbols=${chunk.map(encodeURIComponent).join(",")}`, {
+      headers: await authHeader(),
       credentials: "omit",
       referrerPolicy: "no-referrer",
     });
@@ -67,4 +76,16 @@ export async function fetchHistory(symbols: string[]): Promise<Record<string, [s
     Object.assign(out, ((await res.json()) as { history: Record<string, [string, number][]> }).history);
   }
   return out;
+}
+
+/** Fund look-through data. A hosted site keeps it behind the API's sign-in check (a list of
+ *  funds can say what its owner holds); locally it's a static file next to the app. */
+export async function fetchFunds(): Promise<FundsDoc | null> {
+  const hosted = !usingEmulators && API_ORIGIN;
+  const res = hosted
+    ? await fetch(`${API_ORIGIN}/funds`, { headers: await authHeader(), credentials: "omit", referrerPolicy: "no-referrer" })
+    : await fetch("/funds/index.json");
+  if (!res.ok) return null;
+  const doc = (await res.json()) as FundsDoc;
+  return doc?.v === 1 ? doc : null;
 }

@@ -22,7 +22,14 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => env.cleanup());
-beforeEach(async () => env.clearFirestore());
+const openToEveryone = () =>
+  env.withSecurityRulesDisabled(async (c) => {
+    await c.firestore().doc("config/access").set({ everyone: true });
+  });
+beforeEach(async () => {
+  await env.clearFirestore();
+  await openToEveryone(); // the access list has its own tests below
+});
 
 const alice = () => env.authenticatedContext("alice").firestore();
 const bob = () => env.authenticatedContext("bob").firestore();
@@ -56,6 +63,39 @@ describe("ownership", () => {
     await assertFails(alice().doc("users/alice/secrets/x").set(d));
     await assertFails(alice().doc("crowd/x").set(d));
     await assertFails(alice().doc("users/alice").set({ name: "Alice" }));
+  });
+});
+
+describe("access list (config/access, set by the owner in the Firebase console)", () => {
+  const as = (uid: string, email: string, verified = true) =>
+    env.authenticatedContext(uid, { email, email_verified: verified }).firestore();
+  const setAccess = (data: Record<string, unknown> | null) =>
+    env.withSecurityRulesDisabled(async (c) => {
+      const ref = c.firestore().doc("config/access");
+      await (data ? ref.set(data) : ref.delete());
+    });
+
+  test("no access document: nobody gets in (fail-closed)", async () => {
+    await setAccess(null);
+    const d = await sampleDoc();
+    await assertFails(as("alice", "alice@example.com").doc("users/alice/data/profile").set(d));
+    await assertFails(as("alice", "alice@example.com").doc("users/alice/meta/vault").get());
+  });
+  test("only listed, verified emails get in", async () => {
+    await setAccess({ emails: ["alice@example.com"] });
+    const d = await sampleDoc();
+    await assertSucceeds(as("alice", "alice@example.com").doc("users/alice/data/profile").set(d));
+    await assertSucceeds(as("alice", "alice@example.com").doc("users/alice/data/profile").get());
+    await assertFails(as("bob", "bob@example.com").doc("users/bob/data/profile").set(d));
+    await assertFails(as("bob", "bob@example.com").doc("users/bob/meta/vault").get());
+    await assertFails(as("mallory", "alice@example.com", false).doc("users/mallory/data/profile").set(d));
+  });
+  test("clients can't read or change the access list", async () => {
+    await setAccess({ emails: ["alice@example.com"] });
+    const alice = as("alice", "alice@example.com");
+    await assertFails(alice.doc("config/access").get());
+    await assertFails(alice.doc("config/access").set({ everyone: true }));
+    await assertFails(anon().doc("config/access").get());
   });
 });
 
