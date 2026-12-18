@@ -1,4 +1,4 @@
-// Writes dist/_headers (Cloudflare Pages) with a strict CSP built from the deploy's config.
+// Writes dist/_headers (Cloudflare static assets: Workers or Pages) with a strict CSP built from the deploy's config.
 // Run after `vite build`. No inline scripts or styles are allowed anywhere in the app.
 
 const env = process.env;

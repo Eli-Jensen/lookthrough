@@ -1,10 +1,11 @@
-// Deploys a hosted copy of lookthrough from your machine. Settings come from .env.hosted.local
+// Deploys a hosted copy of lookthrough from your machine: the site and the API as two Cloudflare
+// Workers (the site one only serves dist/, with its _headers). Settings come from .env.hosted.local
 // (gitignored; see .env.example). Run through package.json so that file is loaded:
 //
 //   bun run deploy rules    Firestore rules → Firebase           (needs: bunx firebase login)
 //   bun run deploy api      API Worker → Cloudflare Workers      (needs: bunx wrangler login)
 //   bun run deploy funds    public/funds/index.json → Worker KV, served only to allowed sign-ins
-//   bun run deploy site     build (hosted mode) → Cloudflare Pages
+//   bun run deploy site     build (hosted mode) → a Cloudflare Worker serving the files
 //   bun run deploy all      all four, in that order
 //   bun run build:hosted    just the hosted build, into dist/ (for moving a vault in from localhost)
 //
@@ -40,6 +41,9 @@ async function api() {
   toml = toml
     .replace(/^ALLOWED_ORIGINS = .*$/m, `ALLOWED_ORIGINS = ${JSON.stringify(origins)}`)
     .replace(/^FIREBASE_PROJECT_ID = .*$/m, `FIREBASE_PROJECT_ID = ${JSON.stringify(project)}`);
+  // Pin the account, so commands run against this file (wrangler secret put …) land in it too.
+  const account = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  if (account) toml = `account_id = ${JSON.stringify(account)}\n${toml}`;
   toml += `\n[[kv_namespaces]]\nbinding = "DATA"\nid = ${JSON.stringify(need("KV_NAMESPACE_ID"))}\n`;
   await Bun.write("worker/wrangler.hosted.toml", toml);
   await run(["bunx", "wrangler", "deploy", "--config", "worker/wrangler.hosted.toml"]);
@@ -75,14 +79,13 @@ async function site() {
   await run([
     "bunx",
     "wrangler",
-    "pages",
     "deploy",
+    "--name",
+    env.SITE_WORKER?.trim() || "lookthrough",
+    "--assets",
     "dist",
-    "--project-name",
-    env.PAGES_PROJECT?.trim() || "lookthrough",
-    "--branch",
-    "main",
-    "--commit-dirty=true",
+    "--compatibility-date",
+    "2026-12-01",
   ]);
 }
 
