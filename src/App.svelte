@@ -2,7 +2,7 @@
 import { app } from "./lib/app.svelte";
 import { usingEmulators } from "./lib/firebase";
 import Create from "./ui/Create.svelte";
-import Home from "./ui/Home.svelte";
+import Home from "./ui/home/Home.svelte";
 import Migrate from "./ui/Migrate.svelte";
 import Recover from "./ui/Recover.svelte";
 import RecoveryKey from "./ui/RecoveryKey.svelte";
@@ -10,7 +10,7 @@ import Unlock from "./ui/Unlock.svelte";
 import Welcome from "./ui/Welcome.svelte";
 </script>
 
-<div class="mx-auto flex min-h-dvh max-w-3xl flex-col px-4 pb-10 sm:px-6">
+<div class="mx-auto flex min-h-dvh flex-col px-4 pb-10 sm:px-6 {app.phase === 'home' ? 'max-w-5xl' : 'max-w-3xl'}">
   <header class="flex min-h-16 items-center justify-between gap-3 py-3">
     <span class="flex items-center gap-2 font-serif text-xl font-semibold text-pine">
       <img src="/favicon.svg" alt="" width="28" height="28" />

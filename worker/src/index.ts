@@ -1,23 +1,20 @@
-// lookthrough API Worker. Holds no state and logs nothing. Every route added later
-// (Plaid relay, prices, SEC filings, crowd) goes through the same origin check.
+// lookthrough API Worker. Holds no user state and logs nothing. Every route (Plaid relay,
+// prices, later SEC filings and crowd) goes through the same origin check.
 import { Hono } from "hono";
+import { allowedOrigins, type Env } from "./env";
+import { plaid } from "./plaid";
+import { prices } from "./prices";
 
-export type Env = { ALLOWED_ORIGINS: string };
+export type { Env } from "./env";
 
 export const app = new Hono<{ Bindings: Env }>();
 
-const allowed = (env: Env) =>
-  new Set(
-    env.ALLOWED_ORIGINS.split(",")
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
-
 app.use("*", async (c, next) => {
   const origin = c.req.header("Origin");
-  const ok = origin && allowed(c.env).has(origin);
+  const ok = origin && allowedOrigins(c.env).has(origin);
   // Browsers always send Origin on cross-origin fetches; a foreign one is refused outright.
-  if (origin && !ok) return c.json({ error: "origin not allowed" }, 403);
+  if (origin && !ok)
+    return c.json({ error: "origin not allowed" }, 403, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
   if (c.req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
@@ -41,6 +38,8 @@ app.use("*", async (c, next) => {
 });
 
 app.get("/health", (c) => c.json({ ok: true }));
+app.route("/plaid", plaid);
+app.route("/prices", prices);
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
 app.onError((_err, c) => c.json({ error: "internal error" }, 500)); // never echo internals

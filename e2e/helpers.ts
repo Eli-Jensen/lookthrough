@@ -40,7 +40,33 @@ export async function createVault(page: Page, pass = PASS) {
 export async function confirmSaved(page: Page) {
   await page.getByText("I've saved my recovery key").click();
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByText("Vault unlocked")).toBeVisible();
+  await expectUnlocked(page);
+}
+
+/** The unlocked app is showing (its section navigation). */
+export async function expectUnlocked(page: Page) {
+  await expect(page.getByRole("navigation", { name: "Sections" })).toBeVisible();
+}
+
+/**
+ * Stands in for the Worker's /prices endpoint with fixed test prices, so e2e runs never call
+ * real quote sources. Symbols not in `book` come back as missing.
+ */
+export async function fakePrices(page: Page, book: Record<string, { price: number; kind?: string }>) {
+  await page.route(
+    (url) => url.port === "8787" && url.pathname === "/prices",
+    (route) => {
+      const symbols = (new URL(route.request().url()).searchParams.get("symbols") ?? "").split(",").filter(Boolean);
+      const prices: Record<string, unknown> = {};
+      const missing: string[] = [];
+      for (const s of symbols) {
+        const b = book[s];
+        if (b) prices[s] = { price: b.price, asOf: "2026-12-14", source: "test", ...(b.kind ? { kind: b.kind } : {}) };
+        else missing.push(s);
+      }
+      return route.fulfill({ json: { prices, missing }, headers: { "Access-Control-Allow-Origin": "*" } });
+    },
+  );
 }
 
 export async function unlock(page: Page, pass = PASS) {

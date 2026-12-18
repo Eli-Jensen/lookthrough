@@ -1,0 +1,14 @@
+﻿Account Number,Account Name,Symbol,Description,Quantity,Last Price,Last Price Change,Current Value,Today's Gain/Loss Dollar,Today's Gain/Loss Percent,Total Gain/Loss Dollar,Total Gain/Loss Percent,Percent Of Account,Cost Basis Total,Average Cost Basis,Type
+X12345678,Individual,SPAXX**,HELD IN MONEY MARKET,,,,$1000.00,,,,,10.00%,,,Cash,
+X12345678,Individual,VTI,VANGUARD INDEX FDS VANGUARD TOTAL STK MKT ETF,20,$250.00,+$1.00,$5000.00,+$20.00,+0.40%,+$1000.00,+25.00%,50.00%,$4000.00,$200.00,Cash,
+X12345678,Individual,BRK/B,BERKSHIRE HATHAWAY INC COM CL B,5,$400.00,-$2.00,$2000.00,-$10.00,-0.50%,+$500.00,+33.33%,20.00%,$1500.00,$300.00,Cash,
+X12345678,Individual,FXAIX,FIDELITY 500 INDEX FUND,10.000,$200.00,+$1.00,$2000.00,+$10.00,+0.50%,-$100.00,-4.76%,20.00%,$2100.00,$210.00,Cash,
+X12345678,Individual,Pending Activity,,,,,-$50.00,,,,,,,,,
+X87654321,ROTH IRA,FDRXX**,HELD IN MONEY MARKET,,,,$500.00,,,,,4.76%,,,Cash,
+X87654321,ROTH IRA,VXUS,VANGUARD STAR FDS VG TL INTL STK F,100,$60.00,+$0.50,$6000.00,+$50.00,+0.84%,+$1000.00,+20.00%,57.17%,$5000.00,$50.00,Cash,
+X87654321,ROTH IRA,FZROX,"FIDELITY ZERO TOTAL MARKET INDEX FUND, SYNTHETIC",200,$15.00,+$0.10,$3000.00,+$20.00,+0.67%,+$400.00,+15.38%,28.59%,$2600.00,$13.00,Cash,
+X87654321,ROTH IRA,912828ZZ9,UNITED STATES TREAS BILLS 0.00000% 01/01/2027 EXAMPLE,1000,$99.50,+$0.01,$995.00,+$0.10,+0.01%,+$5.00,+0.51%,9.48%,$990.00,$0.99,Cash,
+
+"The data in this synthetic file is made up for tests. It is not investment advice, and no values belong to a real account."
+"Example Brokerage Services, 1 Example Street, Exampletown. Synthetic disclaimer text, not copied from any provider."
+"Date downloaded Dec-14-2026 10:00 a.m ET"

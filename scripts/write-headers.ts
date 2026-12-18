@@ -14,7 +14,9 @@ export function csp(): string {
   const d: Record<string, string[]> = {
     "default-src": ["'none'"],
     // 'wasm-unsafe-eval' lets Argon2 (WebAssembly) compile; it does NOT allow JS eval.
-    "script-src": ["'self'", "'wasm-unsafe-eval'", "https://apis.google.com"],
+    // cdn.plaid.com: Plaid Link, loaded only when the user connects an account (through a
+    // Trusted Types policy that allows that one URL).
+    "script-src": ["'self'", "'wasm-unsafe-eval'", "https://apis.google.com", "https://cdn.plaid.com"],
     "style-src": ["'self'"],
     "img-src": ["'self'", "data:", "https://lh3.googleusercontent.com"],
     "font-src": ["'self'"],
@@ -28,7 +30,7 @@ export function csp(): string {
       ...(api ? [api] : []),
       ...local,
     ],
-    "frame-src": [`https://${authDomain}`, ...local.filter((u) => u.endsWith(":9099"))],
+    "frame-src": [`https://${authDomain}`, "https://cdn.plaid.com", ...local.filter((u) => u.endsWith(":9099"))],
     "worker-src": ["'self'"],
     "manifest-src": ["'self'"],
     "form-action": ["'self'"],

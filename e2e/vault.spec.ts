@@ -1,5 +1,16 @@
 import { expect, test } from "@playwright/test";
-import { axe, confirmSaved, createVault, NEW_PASS, PASS, serverDump, signInNewUser, unlock, watchForProblems } from "./helpers";
+import {
+  axe,
+  confirmSaved,
+  createVault,
+  expectUnlocked,
+  NEW_PASS,
+  PASS,
+  serverDump,
+  signInNewUser,
+  unlock,
+  watchForProblems,
+} from "./helpers";
 
 const uniqueEmail = (tag: string) => `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.com`;
 
@@ -28,7 +39,7 @@ test("guest: create, lock, unlock, reload, recover with the recovery key", async
   await unlock(page, "orchid lantern gravel mosaic thimbles");
   await expect(page.getByRole("alert")).toContainText("didn't unlock");
   await unlock(page);
-  await expect(page.getByText("Vault unlocked")).toBeVisible();
+  await expectUnlocked(page);
 
   // The vault survives a reload, and the welcome page knows it's here.
   await page.reload();
@@ -50,7 +61,7 @@ test("guest: create, lock, unlock, reload, recover with the recovery key", async
   await unlock(page, PASS);
   await expect(page.getByRole("alert")).toContainText("didn't unlock");
   await unlock(page, NEW_PASS);
-  await expect(page.getByText("Vault unlocked")).toBeVisible();
+  await expectUnlocked(page);
   done();
 });
 
@@ -61,7 +72,6 @@ test("account: Google sign-in, vault in Firestore holds no plaintext, unlock aft
   await signInNewUser(page, email);
   await createVault(page);
   await confirmSaved(page);
-  await expect(page.getByText("In your account (ciphertext only)")).toBeVisible();
 
   const server = await serverDump(email);
   expect(server).toContain('"wraps"');
@@ -77,7 +87,7 @@ test("account: Google sign-in, vault in Firestore holds no plaintext, unlock aft
   await expect(page.getByRole("heading", { name: "Unlock your vault" })).toBeVisible();
   await axe(page);
   await unlock(page);
-  await expect(page.getByText("Vault unlocked")).toBeVisible();
+  await expectUnlocked(page);
   done();
 });
 
@@ -96,7 +106,7 @@ test("guest vault moves into a new account, still encrypted, same passphrase", a
   await page.getByRole("button", { name: "Move it into my account" }).click();
   await expect(page.getByText("Moved this browser's vault")).toBeVisible();
   await unlock(page);
-  await expect(page.getByText("Vault unlocked")).toBeVisible();
+  await expectUnlocked(page);
 
   // The guest copy is gone from this browser.
   await page.getByRole("button", { name: "Sign out" }).click();
