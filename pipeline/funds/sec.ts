@@ -26,12 +26,21 @@ async function throttle() {
 }
 
 export async function get(url: string, headers: Record<string, string> = {}): Promise<string> {
+  return (await request(url, headers)).text();
+}
+
+/** A binary file (the zipped data sets). */
+export async function getBytes(url: string): Promise<ArrayBuffer> {
+  return (await request(url)).arrayBuffer();
+}
+
+async function request(url: string, headers: Record<string, string> = {}): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     await throttle();
     // A byte range applies to the compressed stream, so ask for it uncompressed.
     const encoding = headers.Range ? "identity" : "gzip, deflate";
     const r = await fetch(url, { headers: { "User-Agent": UA!, "Accept-Encoding": encoding, ...headers } });
-    if (r.ok || r.status === 206) return r.text();
+    if (r.ok || r.status === 206) return r;
     if ((r.status === 429 || r.status >= 500) && attempt < 4) {
       await Bun.sleep(1000 * 2 ** attempt);
       continue;

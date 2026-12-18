@@ -48,6 +48,8 @@ The Sectors page reads `public/funds/index.json`, built from the SEC's N-PORT fu
 ```bash
 echo 'SEC_USER_AGENT="lookthrough personal research <you@example.com>"' >> .env.local
 bun pipeline/funds/build.ts VTI VXUS SCHD   # add any fund tickers; re-run to refresh or add more
+bun pipeline/funds/build.ts VT VTI FZROX    # the buy-and-hold funds you can compare yourself with
+bun pipeline/funds/fees.ts                  # expense ratios of every US fund (about 400 MB of downloads)
 ```
 
 The first run looks up each company's SEC industry code, which takes a few minutes; downloads are cached in `pipeline/funds/raw/`. The output is gitignored because a list of funds can say what someone holds; the app loads the whole file at once, so the host never learns which funds a user looks at.

@@ -3,6 +3,7 @@
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const usd0 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 const num = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
+const pct23 = new Intl.NumberFormat("en-US", { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 3 });
 const pct1 = new Intl.NumberFormat("en-US", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 export const money = (n: number) => usd.format(n);
@@ -10,6 +11,13 @@ export const money = (n: number) => usd.format(n);
 export const money0 = (n: number) => usd0.format(n);
 export const qty = (n: number) => num.format(n);
 export const pct = (part: number, whole: number) => (whole ? pct1.format(part / whole) : "–");
+/** An expense ratio: 0.0003 → "0.03%", 0.000945 → "0.095%". */
+export const feePct = (r: number) => pct23.format(r);
+/** A difference between two shares, in percentage points: "+3.2", "−1.0", "0.0". */
+export function points(d: number): string {
+  const n = Math.round(d * 1000) / 10;
+  return `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(1)}`;
+}
 
 export function date(iso: string | undefined): string {
   if (!iso) return "";

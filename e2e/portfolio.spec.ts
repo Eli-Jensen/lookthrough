@@ -86,6 +86,7 @@ test("guest: add accounts by hand and from a file, see totals, review, classify,
   // Leave the Roth IRA out of the totals.
   await page.getByRole("link", { name: "Accounts" }).click();
   await page.getByRole("button", { name: /^ROTH IRA/ }).click();
+  await page.getByRole("button", { name: /^Edit account ROTH IRA/ }).click();
   const edit = page.getByRole("dialog", { name: /ROTH IRA/ });
   await axe(page);
   await edit.getByText("Leave out of totals").click();
@@ -149,6 +150,7 @@ test("guest: a holding entered as a dollar value", async ({ page }) => {
 
   // Editing shows the dollar value it was entered as.
   await page.getByRole("button", { name: /^Health savings/ }).click();
+  await page.getByRole("button", { name: "Edit account Health savings" }).click();
   const edit = page.getByRole("dialog", { name: /Health savings/ });
   await edit.getByRole("button", { name: "Update values" }).click();
   await expect(edit.getByLabel("Enter holding 1 in")).toHaveValue("dollars");
@@ -203,7 +205,16 @@ test("guest: stocks by sector, looking through a fund", async ({ page }) => {
             top: [{ n: "Acme Chips Inc", t: "ACHP", s: "tech", w: 0.1 }],
             count: 3000,
           },
+          VT: {
+            name: "Example World",
+            asOf: "2026-07-31",
+            mix: { stocks: 1, bonds: 0, cash: 0, other: 0 },
+            sectors: { tech: 0.25, health: 0.25, financials: 0.5 },
+            top: [{ n: "Acme Chips Inc", t: "ACHP", s: "tech", w: 0.04 }],
+            count: 10000,
+          },
         },
+        fees: { VTI: 0.0003, VT: 0.0006 },
       },
     }),
   );
@@ -226,7 +237,86 @@ test("guest: stocks by sector, looking through a fund", async ({ page }) => {
   const sectors = page.getByRole("table", { name: "Stocks by sector, largest first" });
   await expect(sectors.getByRole("row", { name: /Technology/ })).toContainText("$2,250");
   await expect(sectors.getByRole("row", { name: /Health care/ })).toContainText("25.0%");
-  await expect(page.getByRole("row", { name: /ACHP/ })).toContainText("VTI $300");
+  await expect(page.getByRole("region", { name: "Largest companies you own" }).last().getByRole("row", { name: /ACHP/ })).toContainText(
+    "VTI $300",
+  );
+
+  // Against VT and hold: 75% tech vs 25%, and half of VT is in financials.
+  const vs = page.getByRole("table", { name: "Your stocks by sector compared with VT" });
+  await expect(vs.getByRole("row", { name: /Technology/ })).toContainText("+50.0");
+  await expect(vs.getByRole("row", { name: /Financial/ })).toContainText("−50.0");
+  await expect(page.getByText(/would have to move to a different sector/)).toContainText("50.0%");
+  await expect(page.getByRole("table", { name: /Companies whose share differs/ }).getByRole("row", { name: /ACHP/ })).toContainText("+6.0");
   await axe(page);
+  // VTI is all they hold, so there's nothing to change.
+  await page.getByRole("button", { name: /^VTI/ }).click();
+  await expect(page.getByText("your stocks are nearly the same as VTI")).toBeVisible();
+
+  // Yearly fund fees on the Overview: $3,000 at 0.03%.
+  await page.getByRole("link", { name: "Overview" }).click();
+  const fees = page.getByRole("region", { name: "What your funds charge" });
+  await expect(fees).toContainText("$1 a year, 0.03% of the $3,000");
+  await expect(fees).toContainText("VT $2");
+  await fees.getByText("Show each fund").click();
+  await expect(fees.getByRole("row", { name: /VTI/ })).toContainText("$0.90");
+  await axe(page);
+  done();
+});
+
+test("guest: accounts under assets and liabilities, sorted, with shares and top holdings", async ({ page }) => {
+  const done = watchForProblems(page);
+  await fakePrices(page, PRICES);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try it without an account" }).click();
+  await createVault(page);
+  await confirmSaved(page);
+  await page.getByRole("link", { name: "Add an account" }).click();
+
+  // $3,500 in a brokerage (VTI $3,000, cash $500), $500 at a bank, $1,500 owed: net worth $2,500.
+  await addInvestmentAccount(page);
+  await page.getByRole("button", { name: "Add by hand" }).click();
+  await page.getByRole("button", { name: /^Cash balance/ }).click();
+  const cash = page.getByRole("dialog", { name: "Add: Cash balance" });
+  await cash.getByLabel("Name").fill("Acme Credit Union");
+  await cash.getByLabel("Balance").fill("500");
+  await cash.getByRole("button", { name: "Add account" }).click();
+  await page.getByRole("button", { name: "Add by hand" }).click();
+  await page.getByRole("button", { name: /^Loan or card balance/ }).click();
+  const debt = page.getByRole("dialog", { name: "Add: Loan or card balance" });
+  await debt.getByLabel("Name").fill("Car loan");
+  await debt.getByLabel("Amount owed").fill("1500");
+  await debt.getByRole("button", { name: "Add account" }).click();
+
+  const assets = page.getByRole("button", { name: /^Assets/ });
+  await expect(assets).toContainText("$4,000.00");
+  await expect(assets).toContainText("160.0%");
+  await expect(page.getByRole("button", { name: /^Liabilities/ })).toContainText("−60.0%");
+  await expect(page.getByRole("button", { name: /^Car loan/ })).toContainText("−$1,500.00");
+
+  // Largest first by default; A to Z is remembered after a reload.
+  const names = page.locator("#group-assets > li > button");
+  await expect(names).toHaveText([/Brokerage/, /Acme Credit Union/]);
+  await page.getByRole("button", { name: "A to Z" }).click();
+  await expect(names).toHaveText([/Acme Credit Union/, /Brokerage/]);
+
+  // An investment account opens to its largest holdings.
+  const brokerage = page.getByRole("button", { name: /^Brokerage/ });
+  await expect(brokerage).toHaveAttribute("aria-expanded", "false");
+  await brokerage.click();
+  const top = page.getByRole("table", { name: /by share of this account/ });
+  await expect(top.getByRole("row", { name: /VTI/ })).toContainText("85.7%");
+  await expect(top.getByRole("row", { name: /Cash/ })).toContainText("14.3%");
+  await axe(page);
+
+  // Dropdowns close.
+  await assets.click();
+  await expect(brokerage).toBeHidden();
+
+  await page.reload();
+  await page.getByRole("button", { name: "Unlock this browser's vault" }).click();
+  await page.getByLabel("Passphrase", { exact: true }).fill("orchid lantern gravel mosaic thimble");
+  await page.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(page.getByRole("button", { name: "A to Z" })).toHaveAttribute("aria-pressed", "true");
+  await expect(names).toHaveText([/Acme Credit Union/, /Brokerage/]);
   done();
 });

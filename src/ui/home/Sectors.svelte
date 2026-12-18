@@ -5,6 +5,7 @@
 import { SECTOR_LABELS, SECTORS, type Sector } from "../../core/lookthrough/sectors";
 import { date, money, money0, pct } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
+import Compare from "./Compare.svelte";
 
 const look = $derived(portfolio.look);
 const rows = $derived(
@@ -70,10 +71,14 @@ const label = (s: Sector) => SECTOR_LABELS[s];
       {#if look.privateValue > 0.5}
         <li>Private company stock ({money0(look.privateValue)}) isn't included.</li>
       {/if}
-      <li>Sectors come from each company's SEC industry code, with a few large companies set by hand, so they can differ a little from fund fact sheets.</li>
+      <li>Sectors come from each company's SEC industry code, with some large and foreign companies set by hand, so they can differ a little from fund fact sheets.</li>
     </ul>
   {/if}
 </section>
+
+{#if portfolio.funds && look.stocks > 0}
+  <Compare />
+{/if}
 
 {#if portfolio.funds && look.companies.length}
   <section class="card mt-6" aria-labelledby="companies-title">
