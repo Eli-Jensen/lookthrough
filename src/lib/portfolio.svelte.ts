@@ -40,7 +40,7 @@ import { type Summary, summarize } from "../core/portfolio/summary";
 import { checkTargets, type TargetsDoc } from "../core/portfolio/targets";
 import { type Account, isLiability, normalizeTicker, type PriceBook, type TaxBucket, today } from "../core/portfolio/types";
 import type { SecureStore } from "../core/store/secure";
-import { fetchHistory, fetchPrices, plaidCall } from "./api";
+import { fetchFunds, fetchHistory, fetchPrices, plaidCall } from "./api";
 import { openLink } from "./plaid-link";
 
 /** What the user changed about an account (kept apart so a Plaid sync doesn't undo it). */
@@ -184,10 +184,8 @@ class Portfolio {
   async #loadFunds() {
     if (this.funds) return;
     try {
-      const r = await fetch("/funds/index.json");
-      if (!r.ok) return;
-      const doc = (await r.json()) as FundsDoc;
-      if (doc?.v !== 1) return;
+      const doc = await fetchFunds();
+      if (!doc) return;
       this.funds = doc;
       this.#scheduleRecord();
     } catch {

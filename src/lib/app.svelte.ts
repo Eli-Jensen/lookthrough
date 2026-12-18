@@ -17,6 +17,7 @@ export type Phase =
   | "unlock" // vault exists: enter passphrase
   | "recover" // forgot passphrase: recovery key + new passphrase
   | "migrate" // signed in, account empty, but this browser has a guest vault
+  | "private" // signed in, but this deployment hasn't let this account in
   | "home"; // unlocked
 
 const IDLE_LOCK_MS = 15 * 60 * 1000;
@@ -61,9 +62,15 @@ class AppState {
     this.mode = "account";
     this.#store = new FirestoreStore(db, user.uid);
     await this.#run(async () => {
-      if (await this.#store!.getVault()) this.phase = "unlock";
-      else if (await new GuestStore().getVault()) this.phase = "migrate";
-      else this.phase = "create";
+      try {
+        if (await this.#store!.getVault()) this.phase = "unlock";
+        else if (await new GuestStore().getVault()) this.phase = "migrate";
+        else this.phase = "create";
+      } catch (e) {
+        // The rules refuse accounts that aren't on this site's access list.
+        if ((e as { code?: string }).code === "permission-denied") this.phase = "private";
+        else throw e;
+      }
     });
   }
 

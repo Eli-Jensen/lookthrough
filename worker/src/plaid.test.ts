@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { app } from "./index";
 import { setFetch } from "./outbound";
 
-const env = { ALLOWED_ORIGINS: "https://lookthrough.example, http://localhost:5209" };
+const env = { ALLOWED_ORIGINS: "https://lookthrough.example, http://localhost:5209", FIREBASE_PROJECT_ID: "demo-lookthrough" };
 const ORIGIN = "https://lookthrough.example";
 const CLIENT_ID = "abcdef0123456789abcdef01";
 const SECRET = "fakesecretfortestsonly00000000";

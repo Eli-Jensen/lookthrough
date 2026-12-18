@@ -4,6 +4,7 @@ import { usingEmulators } from "./lib/firebase";
 import Create from "./ui/Create.svelte";
 import Home from "./ui/home/Home.svelte";
 import Migrate from "./ui/Migrate.svelte";
+import Private from "./ui/Private.svelte";
 import Recover from "./ui/Recover.svelte";
 import RecoveryKey from "./ui/RecoveryKey.svelte";
 import Unlock from "./ui/Unlock.svelte";
@@ -59,6 +60,8 @@ import Welcome from "./ui/Welcome.svelte";
       <Recover />
     {:else if app.phase === "migrate"}
       <Migrate />
+    {:else if app.phase === "private"}
+      <Private />
     {:else if app.phase === "home"}
       <Home />
     {/if}

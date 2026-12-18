@@ -3,7 +3,7 @@ import { app } from "./index";
 import { setFetch } from "./outbound";
 import { clearPriceCache, setClock, TTL_MS, toStooq, toYahoo, USER_AGENT } from "./prices";
 
-const env = { ALLOWED_ORIGINS: "https://lookthrough.example" };
+const env = { ALLOWED_ORIGINS: "https://lookthrough.example", FIREBASE_PROJECT_ID: "demo-lookthrough" };
 const NOW = Date.UTC(2026, 11, 15, 18, 0, 0);
 // 2026-12-15 14:30 America/New_York (gmtoffset -18000)
 const MARKET_TIME = Date.UTC(2026, 11, 15, 19, 30, 0) / 1000;

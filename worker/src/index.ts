@@ -1,6 +1,7 @@
 // lookthrough API Worker. Holds no user state and logs nothing. Every route (Plaid relay,
 // prices, later SEC filings and crowd) goes through the same origin check.
 import { Hono } from "hono";
+import { denied } from "./auth";
 import { allowedOrigins, type Env } from "./env";
 import { history } from "./history";
 import { plaid } from "./plaid";
@@ -22,7 +23,7 @@ app.use("*", async (c, next) => {
       headers: {
         "Access-Control-Allow-Origin": origin ?? "",
         "Access-Control-Allow-Methods": "GET, POST",
-        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
         "Access-Control-Max-Age": "600",
         Vary: "Origin",
       },
@@ -38,10 +39,24 @@ app.use("*", async (c, next) => {
   c.header("Referrer-Policy", "no-referrer");
 });
 
+// Everything but /health needs an allowed sign-in (see auth.ts).
+app.use("*", async (c, next) => {
+  if (c.req.path === "/health") return next();
+  const no = await denied(c.req.header("Authorization"), c.env);
+  if (no) return c.json({ error: no.error }, no.status);
+  await next();
+});
+
 app.get("/health", (c) => c.json({ ok: true }));
 app.route("/plaid", plaid);
 app.route("/prices", prices);
 app.route("/history", history);
+// The owner's fund look-through file (see pipeline/funds). Behind the sign-in check above.
+app.get("/funds", async (c) => {
+  const body = await c.env.DATA?.get("funds");
+  if (!body) return c.json({ error: "no fund data" }, 404);
+  return c.body(body, 200, { "Content-Type": "application/json" });
+});
 
 app.notFound((c) => c.json({ error: "not found" }, 404));
 app.onError((_err, c) => c.json({ error: "internal error" }, 500)); // never echo internals

@@ -91,6 +91,27 @@ test("account: Google sign-in, vault in Firestore holds no plaintext, unlock aft
   done();
 });
 
+test("an account the site hasn't let in sees that it's private, and nothing is stored", async ({ page }) => {
+  // Stand in for the rules refusing an account that isn't on config/access (the rules
+  // themselves are tested against the emulator in tests/emulator).
+  await page.route("**/documents:batchGet*", (r) =>
+    r.fulfill({
+      status: 403,
+      contentType: "application/json",
+      body: JSON.stringify({ error: { code: 403, message: "Missing or insufficient permissions.", status: "PERMISSION_DENIED" } }),
+    }),
+  );
+  const email = uniqueEmail("outsider");
+  await page.goto("/");
+  await signInNewUser(page, email);
+  await expect(page.getByRole("heading", { name: "This site is private for now" })).toBeVisible();
+  await expect(page.getByText(`You're signed in as ${email}`)).toBeVisible();
+  await expect(page.getByText(/insufficient permissions/i)).toHaveCount(0);
+  await axe(page);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
+});
+
 test("guest vault moves into a new account, still encrypted, same passphrase", async ({ page }) => {
   const done = watchForProblems(page);
   const email = uniqueEmail("move");

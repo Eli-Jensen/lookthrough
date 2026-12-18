@@ -171,7 +171,7 @@ async function look(ticker: string, r: Nport): Promise<FundLook> {
   const top: FundTop[] = [];
   let seen = 0;
   let looked = 0;
-  for (const [k, x] of stocks) {
+  for (const [, x] of stocks) {
     let s: Sector = "unknown";
     let t: string | undefined;
     let i: string | undefined;
