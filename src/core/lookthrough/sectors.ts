@@ -215,6 +215,7 @@ export function normalizeName(name: string): string {
   const words = name
     .toUpperCase()
     .replace(/['’]/g, "") // McDonald's
+    .replace(/\b[A-Z](?:\.[A-Z])+\b\.?/g, (m) => m.replaceAll(".", "")) // S.A., N.V., D.R. Horton
     .replace(/\s*\/\s*[A-Z]{2,3}\s*\/?/g, " ") // state or "The" tags: /DE/, / MA, Inc/The
     .replace(/&/g, " AND ")
     .replace(/[^A-Z0-9 ]+/g, " ")

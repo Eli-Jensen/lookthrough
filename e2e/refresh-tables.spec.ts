@@ -308,3 +308,50 @@ test("sectors: choosing one narrows the companies, and the page follows the filt
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/sectors-${info.project.name}.png`, fullPage: true });
   done();
 });
+
+test("individual stocks: which ones no fund covers, and how much they are", async ({ page }, info) => {
+  const done = watchForProblems(page);
+  const fund = (name: string) => ({
+    name,
+    asOf: "2026-09-30",
+    mix: { stocks: 1, bonds: 0, cash: 0, other: 0 },
+    sectors: { tech: 1 },
+    top: [],
+    count: 500,
+  });
+  await page.route("**/funds/index.json", (route) =>
+    route.fulfill({
+      json: {
+        v: 1,
+        built: "2026-12-22",
+        funds: { SPY: fund("Example 500"), VTI: fund("Example Total Market") },
+        stocks: { ACHP: { s: "tech" } },
+        held: { ACHP: { VTI: 0.001 } },
+      },
+    }),
+  );
+  await openLinked(page);
+  await page.getByRole("link", { name: "Individual stocks" }).click();
+  await expect(page.getByRole("heading", { name: "Individual stocks outside your funds" })).toBeVisible();
+
+  // VTI, which is owned, holds it; the S&P 500 doesn't.
+  await expect(page.getByText(/^Every individual stock you hold is also in the S&P 500 or any fund you own/)).toBeVisible();
+  await expect(page.getByText("None: they're all covered.")).toBeVisible();
+  await page.getByRole("button", { name: "S&P 500 only" }).click();
+  await expect(page.getByText("of your assets: $2,000.00 in 1 stock")).toBeVisible();
+  await expect(page.getByText("20.0%", { exact: true }).first()).toBeVisible();
+  const row = page.getByRole("row", { name: /ACHP/ });
+  await expect(row).toContainText("Technology");
+  await expect(row).toContainText("$4.00"); // 0.1% of $4,000 in VTI
+  await expect(page.getByText(/Not checked: VXUS/)).toBeVisible();
+  await axe(page);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/stocks-${info.project.name}.png`, fullPage: true });
+
+  // Listing covered stocks as well marks nothing here as outside once VTI counts.
+  await page.getByRole("button", { name: "S&P 500 or a fund I own" }).click();
+  await page.getByLabel("Also list the covered stocks (1)").check();
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText("outside");
+  await axe(page);
+  done();
+});

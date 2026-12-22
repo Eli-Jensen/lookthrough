@@ -37,7 +37,7 @@ export interface LookThrough {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** The funds behind a position: itself, or a TSP fund's index-fund stand-ins. */
-function fundsFor(ticker: string | undefined, doc: FundsDoc | null): [string, number, FundLook][] | null {
+export function fundsFor(ticker: string | undefined, doc: FundsDoc | null): [string, number, FundLook][] | null {
   if (!ticker || !doc) return null;
   if (doc.funds[ticker]) return [[ticker, 1, doc.funds[ticker]]];
   const tsp = TSP_FUND_IDS.find((f) => tspPriceKey(f) === ticker);
@@ -48,7 +48,7 @@ function fundsFor(ticker: string | undefined, doc: FundsDoc | null): [string, nu
   return null;
 }
 
-function isSingleStock(p: Position): boolean {
+export function isSingleStock(p: Position): boolean {
   const t = p.security.plaidType;
   if (t) return t === "equity";
   return p.security.quoteType === "equity";

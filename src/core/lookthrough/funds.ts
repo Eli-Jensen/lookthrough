@@ -36,6 +36,9 @@ export interface FundsDoc {
   /** Every company classified while reading the funds, by ticker: sector and industry. Lets a
    *  stock you hold directly use the same classification as the funds that hold it. */
   stocks?: Record<string, { s: Sector; i?: string }>;
+  /** Every company the funds hold → each fund's share in it (0–1). Keyed by ticker, or by
+   *  "~" and the closed-up name (nameKey) for companies with no US ticker on file. */
+  held?: Record<string, Record<string, number>>;
   /** Yearly expense ratio (0.0003 = 0.03%) of every US fund, by ticker, after fee waivers. */
   fees?: Record<string, number>;
 }

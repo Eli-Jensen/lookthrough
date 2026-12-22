@@ -1,5 +1,5 @@
 // Fund look-through: for each fund ticker, read its latest N-PORT report from the SEC and
-// write what's inside (asset mix, sectors of its stocks, largest positions) to
+// write what's inside (asset mix, sectors of its stocks, largest positions, every company held) to
 // public/funds/index.json, which the app loads whole (so the host never learns which funds
 // you look at).
 //
@@ -23,6 +23,7 @@ import {
   stockSector,
 } from "../../src/core/lookthrough/sectors";
 import { foreignSector } from "./foreign";
+import { heldBy, initialsKey, matchIsins, openFigi, shareClasses } from "./held";
 import { type Nport, parseNport } from "./nport";
 import { cached, get, head, RAW, requireUserAgent } from "./sec";
 
@@ -62,12 +63,15 @@ const companies = JSON.parse(await cached("company_tickers.json", "https://www.s
 type Co = { cik: number; ticker: string };
 const byKey = new Map<string, Co>();
 const byWords = new Map<string, Co>();
+const byInitials = new Map<string, Co>();
 const cikByTicker = new Map<string, number>();
 for (const c of Object.values(companies)) {
   // SEC writes share classes as BRK-B; the app uses BRK.B.
   const co = { cik: c.cik_str, ticker: c.ticker.toUpperCase().replace(/-/g, ".") };
   if (!byKey.has(nameKey(c.title))) byKey.set(nameKey(c.title), co);
   if (!byWords.has(nameWordsKey(c.title))) byWords.set(nameWordsKey(c.title), co);
+  const initials = initialsKey(c.title);
+  if (initials && !byInitials.has(initials)) byInitials.set(initials, co);
   cikByTicker.set(c.ticker.toUpperCase(), c.cik_str);
 }
 /** Names funds use that the SEC files under another. */
@@ -82,7 +86,7 @@ function findCompany(name: string): Co | undefined {
   const n = normalizeName(name);
   const alias = ALIAS[n];
   if (alias) return byKey.get(nameKey(alias));
-  const hit = byKey.get(nameKey(name)) ?? byWords.get(nameWordsKey(name));
+  const hit = byKey.get(nameKey(name)) ?? byWords.get(nameWordsKey(name)) ?? byInitials.get(initialsKey(name) ?? "");
   if (hit) return hit;
   const words = n.split(" ");
   return words.length > 2 ? byKey.get(words.slice(0, -1).join("")) : undefined;
@@ -207,6 +211,7 @@ const round = (n: number) => Math.round(n * 1e6) / 1e6;
 
 // ---- run -------------------------------------------------------------------------------------
 const doc: FundsDoc = (await Bun.file(OUT).exists()) ? await Bun.file(OUT).json() : { v: 1, built: "", funds: {} };
+const reports = new Map<string, Nport>();
 for (const t of tickers) {
   const source = ALIASES[t] && !fundsBySymbol.has(t) ? ALIASES[t] : t;
   try {
@@ -218,6 +223,7 @@ for (const t of tickers) {
     }
     const f = await look(t, r);
     doc.funds[t] = f;
+    reports.set(t, r);
     const known = 1 - (f.sectors.unknown ?? 0);
     console.log(
       `${t}: ${f.name}, ${f.asOf}, ${f.count} positions; stocks ${(f.mix.stocks * 100).toFixed(1)}%, bonds ${(f.mix.bonds * 100).toFixed(1)}%, cash ${(f.mix.cash * 100).toFixed(1)}%; sector known for ${(known * 100).toFixed(1)}% of stocks`,
@@ -230,6 +236,9 @@ for (const t of tickers) {
 }
 // Companies from funds read before, plus the ones read now.
 doc.stocks = { ...doc.stocks, ...stocksSeen };
+const find = (name: string) => findCompany(name)?.ticker;
+const figi = await openFigi(matchIsins(reports.values(), find).open);
+doc.held = heldBy(reports, find, figi, shareClasses(Object.values(companies)), doc.held);
 doc.built = new Date().toISOString().slice(0, 10);
 await mkdir(join(OUT, ".."), { recursive: true });
 await Bun.write(OUT, JSON.stringify(doc));
