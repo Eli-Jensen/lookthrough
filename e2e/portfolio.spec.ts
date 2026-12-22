@@ -183,7 +183,8 @@ test("guest: private shares you own, with what you paid", async ({ page }) => {
   await page.getByRole("link", { name: "Holdings" }).click();
   const row = page.getByRole("region", { name: "Holdings" }).getByRole("row", { name: /Acme Widgets/ });
   await expect(row).toContainText("$2,500.00");
-  await expect(row).toContainText("+$1,500.00 (+60.0%)");
+  await expect(row).toContainText("+$1,500.00");
+  await expect(row).toContainText("+60.0%");
   await axe(page);
   done();
 });
@@ -234,12 +235,10 @@ test("guest: stocks by sector, looking through a fund", async ({ page }) => {
 
   await page.getByRole("link", { name: "Sectors" }).click();
   await expect(page.getByRole("heading", { name: "Stocks by sector" })).toBeVisible();
-  const sectors = page.getByRole("table", { name: "Stocks by sector, largest first" });
+  const sectors = page.getByRole("table", { name: "Stocks by sector", exact: true });
   await expect(sectors.getByRole("row", { name: /Technology/ })).toContainText("$2,250");
   await expect(sectors.getByRole("row", { name: /Health care/ })).toContainText("25.0%");
-  await expect(page.getByRole("region", { name: "Largest companies you own" }).last().getByRole("row", { name: /ACHP/ })).toContainText(
-    "VTI $300",
-  );
+  await expect(page.getByRole("region", { name: "Companies you own" }).last().getByRole("row", { name: /ACHP/ })).toContainText("VTI $300");
 
   // Against VT and hold: 75% tech vs 25%, and half of VT is in financials.
   const vs = page.getByRole("table", { name: "Your stocks by sector compared with VT" });
@@ -294,9 +293,10 @@ test("guest: accounts under assets and liabilities, sorted, with shares and top 
   await expect(page.getByRole("button", { name: /^Car loan/ })).toContainText("−$1,500.00");
 
   // Largest first by default; A to Z is remembered after a reload.
-  const names = page.locator("#group-assets > li > button");
+  const names = page.locator("#group-assets > li button[class*=min-h-14]");
   await expect(names).toHaveText([/Brokerage/, /Acme Credit Union/]);
-  await page.getByRole("button", { name: "A to Z" }).click();
+  const sort = page.getByRole("group", { name: "Sort accounts" });
+  await sort.getByLabel("Sort by").selectOption("name");
   await expect(names).toHaveText([/Acme Credit Union/, /Brokerage/]);
 
   // An investment account opens to its largest holdings.
@@ -316,7 +316,7 @@ test("guest: accounts under assets and liabilities, sorted, with shares and top 
   await page.getByRole("button", { name: "Unlock this browser's vault" }).click();
   await page.getByLabel("Passphrase", { exact: true }).fill("orchid lantern gravel mosaic thimble");
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
-  await expect(page.getByRole("button", { name: "A to Z" })).toHaveAttribute("aria-pressed", "true");
+  await expect(sort.getByLabel("Sort by")).toHaveValue("name");
   await expect(names).toHaveText([/Acme Credit Union/, /Brokerage/]);
   done();
 });

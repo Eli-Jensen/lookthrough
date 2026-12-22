@@ -1,42 +1,84 @@
 <script lang="ts">
 // Every account under an Assets or Liabilities dropdown, with its share of net worth.
 // Investment accounts open to show their largest holdings.
-import { type AccountSort, groupAccounts, hasHoldings, topHoldings } from "../../core/portfolio/groups";
-import { staleness, TEMPLATES } from "../../core/portfolio/manual";
-import { type Account, displayTicker, isLiability, TAX_LABELS, today } from "../../core/portfolio/types";
+import { untrack } from "svelte";
+import { ACCOUNT_COLUMNS, DEFAULT_ACCOUNT_SORTS, type GroupRow, groupAccounts, hasHoldings } from "../../core/portfolio/groups";
+import { staleness } from "../../core/portfolio/manual";
+import { refreshState } from "../../core/portfolio/refresh";
+import { type Account, today } from "../../core/portfolio/types";
 import { app } from "../../lib/app.svelte";
-import { date as fmtDate, money, pct } from "../../lib/format";
+import { clock } from "../../lib/clock.svelte";
+import { ago, date as fmtDate, money, pct } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
+import { TableSort } from "../../lib/table.svelte";
+import FreshTag from "./FreshTag.svelte";
+import RefreshIcon from "./RefreshIcon.svelte";
+import SortBar from "./SortBar.svelte";
+import TopHoldings from "./TopHoldings.svelte";
 
 let { onedit }: { onedit: (id: string) => void } = $props();
 
 const LABELS = { assets: "Assets", liabilities: "Liabilities" };
-const SORTS: { id: AccountSort; label: string }[] = [
-  { id: "value", label: "Largest first" },
-  { id: "name", label: "A to Z" },
-];
-
 let closed = $state<Record<string, boolean>>({});
 let opened = $state<Record<string, boolean>>({});
 
-const groups = $derived(groupAccounts(portfolio.summary, portfolio.accountSort).filter((g) => g.rows.length));
+let text = $state("");
+let hideEmpty = $state(false);
+
+const sort = new TableSort(ACCOUNT_COLUMNS, DEFAULT_ACCOUNT_SORTS);
+sort.keys = portfolio.accountSorts;
+// Remember a new order (in the vault, so it follows you).
+$effect(() => {
+  const keys = sort.keys;
+  untrack(() => {
+    if (keys === portfolio.accountSorts || JSON.stringify(keys) === JSON.stringify(portfolio.accountSorts)) return;
+    portfolio.setAccountSorts([...keys]).catch((e: Error) => {
+      app.error = e.message;
+    });
+  });
+});
+
+const matches = (r: GroupRow) => {
+  if (hideEmpty && Math.abs(r.amount) < 0.005) return false;
+  const q = text.trim().toLowerCase();
+  return !q || [r.account.name, r.account.institution, r.kind].some((x) => x.toLowerCase().includes(q));
+};
+// When some are hidden, each group's total is for the ones shown.
+const groups = $derived(
+  groupAccounts(portfolio.summary, sort.keys, (a) => portfolio.updatedAt(a)).flatMap((g) => {
+    const rows = g.rows.filter(matches);
+    if (!rows.length) return [];
+    if (rows.length === g.rows.length) return [{ ...g, rows, of: 0 }];
+    const total = rows.reduce((t, r) => t + (r.account.excluded ? 0 : r.amount), 0);
+    const nw = portfolio.summary.netWorth;
+    return [{ ...g, rows, of: g.rows.length, total, share: nw > 0 ? (g.id === "assets" ? total : -total) / nw : undefined }];
+  }),
+);
+
+const perItem = $derived.by(() => {
+  const n = new Map<string, number>();
+  for (const a of portfolio.stored) if (a.plaid) n.set(a.plaid.itemId, (n.get(a.plaid.itemId) ?? 0) + 1);
+  return n;
+});
 
 const minus = (s: string) => s.replace("-", "−");
 const amount = (n: number, liability: boolean) => minus(money(liability && n ? -n : n));
 const share = (x: number | undefined) => (x === undefined ? "–" : minus(pct(x, 1)));
 
-const what = (a: Account) =>
-  [
-    a.institution,
-    a.manual ? TEMPLATES[a.manual.template].label : isLiability(a) ? (a.type === "loan" ? "Loan" : "Credit card") : TAX_LABELS[a.taxBucket],
-    `as of ${fmtDate(a.asOf)}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+const what = (r: GroupRow) => [r.account.institution, r.kind].filter(Boolean).join(" · ");
 
-async function sortBy(s: AccountSort) {
+/** When this account's numbers are from. Linked: when Plaid last heard from the institution. */
+function updated(a: Account): string {
+  const it = portfolio.itemOf(a);
+  if (it?.dataAsOf) return `Updated ${ago(it.dataAsOf, clock.now)} · checked ${ago(it.lastSync, clock.now)}`;
+  if (it) return `Checked ${ago(it.lastSync, clock.now)}`;
+  return `${a.source === "csv" ? "From a file," : "Entered"} ${fmtDate(a.asOf)}`;
+}
+
+async function refresh(itemId: string) {
+  app.notice = "";
   try {
-    await portfolio.setAccountSort(s);
+    app.notice = await portfolio.refresh([itemId]);
   } catch (e) {
     app.error = (e as Error).message;
   }
@@ -57,38 +99,56 @@ async function sortBy(s: AccountSort) {
   >
 {/snippet}
 
-{#snippet row(a: Account, value: number, part: number | undefined, liability: boolean)}
+{#snippet row(r: GroupRow, liability: boolean)}
+  {@const a = r.account}
   {@const st = a.manual ? staleness(a.manual, today()) : null}
   <span class="min-w-0 flex-1">
     <span class="font-medium wrap-break-word">{a.name}</span>
     <span class="hint block">
-      {what(a)}
+      {what(r)}
       {#if a.excluded}· <span class="text-amber">left out of totals</span>{/if}
       {#if st?.stale}· <span class="text-amber">update due</span>{/if}
     </span>
+    <span class="hint block">
+      {updated(a)} <FreshTag item={portfolio.itemOf(a)} />
+    </span>
   </span>
   <span class="flex-none text-right tabular-nums">
-    <span class="block" class:text-muted={a.excluded}>{amount(value, liability)}</span>
-    <span class="hint block">{share(part)}{#if part !== undefined}<span class="sr-only"> of net worth</span>{/if}</span>
+    <span class="block" class:text-muted={a.excluded || portfolio.refreshing.has(a.plaid?.itemId ?? "")}>{amount(r.amount, liability)}</span>
+    <span class="hint block">{share(r.share)}{#if r.share !== undefined}<span class="sr-only"> of net worth</span>{/if}</span>
   </span>
 {/snippet}
 
-<div class="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-  <p class="hint">Percentages are shares of your net worth, {money(portfolio.summary.netWorth)}.</p>
-  <div class="flex rounded-xl border border-line p-0.5" role="group" aria-label="Sort accounts">
-    {#each SORTS as s (s.id)}
-      <button
-        type="button"
-        class="min-h-10 rounded-lg px-3 text-sm font-medium"
-        class:bg-pine={portfolio.accountSort === s.id}
-        class:text-card={portfolio.accountSort === s.id}
-        aria-pressed={portfolio.accountSort === s.id}
-        onclick={() => sortBy(s.id)}>{s.label}</button
-      >
-    {/each}
-  </div>
-</div>
+{#snippet refresher(a: Account)}
+  {@const it = portfolio.itemOf(a)}
+  {#if it}
+    {@const wait = refreshState(it, clock.now).kind === "wait"}
+    {@const others = (perItem.get(it.itemId) ?? 1) - 1}
+    <button
+      type="button"
+      class="inline-flex size-10 flex-none items-center justify-center rounded-lg text-muted hover:bg-paper hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+      disabled={portfolio.syncing || wait}
+      title={wait ? "Refreshed less than a minute ago" : `Refresh ${it.institution}${others ? ` (this account and ${others} more there)` : ""}`}
+      onclick={() => refresh(it.itemId)}
+    >
+      <RefreshIcon spinning={portfolio.refreshing.has(it.itemId)} />
+      <span class="sr-only">Refresh {a.name}{others ? ` and ${others} more at ${it.institution}` : ""}</span>
+    </button>
+  {:else if portfolio.plaid?.items.length}
+    <span class="size-10 flex-none"></span>
+  {/if}
+{/snippet}
 
+<div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+  <input class="input min-h-10 w-full text-sm sm:w-56" type="search" aria-label="Filter accounts" placeholder="Account, institution or type" bind:value={text} />
+  <label class="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+    <input type="checkbox" class="size-4 accent-pine" bind:checked={hideEmpty} /> Hide accounts at $0
+  </label>
+</div>
+<SortBar {sort} always what="accounts" />
+<p class="hint">Percentages are shares of your net worth, {money(portfolio.summary.netWorth)}.</p>
+
+{#if !groups.length}<p class="mt-4 text-muted">No accounts match.</p>{/if}
 {#each groups as g (g.id)}
   {@const open = !closed[g.id]}
   {@const liability = g.id === "liabilities"}
@@ -102,7 +162,7 @@ async function sortBy(s: AccountSort) {
         onclick={() => (closed[g.id] = open)}
       >
         {@render chevron(open)}
-        <span class="min-w-0 flex-1 text-lg font-semibold">{LABELS[g.id]} <span class="text-sm font-normal text-muted">{g.rows.length}<span class="sr-only"> accounts</span></span></span>
+        <span class="min-w-0 flex-1 text-lg font-semibold">{LABELS[g.id]} <span class="text-sm font-normal text-muted">{g.rows.length}{g.of ? ` of ${g.of}` : ""}<span class="sr-only"> accounts</span></span></span>
         <span class="flex-none text-right tabular-nums">
           <span class="block font-semibold">{amount(g.total, liability)}</span>
           <span class="hint block font-normal">{share(g.share)}{#if g.share !== undefined}<span class="sr-only"> of net worth</span>{/if}</span>
@@ -115,54 +175,32 @@ async function sortBy(s: AccountSort) {
         <li>
           {#if hasHoldings(a)}
             {@const isOpen = !!opened[a.id]}
+            <div class="flex items-center gap-1">
             <button
               type="button"
-              class="flex min-h-14 w-full items-center gap-3 py-2.5 text-left hover:bg-paper"
+              class="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2.5 text-left hover:bg-paper"
               aria-expanded={isOpen}
               aria-controls="account-{a.id}"
               onclick={() => (opened[a.id] = !isOpen)}
             >
               {@render chevron(isOpen)}
-              {@render row(a, r.amount, r.share, liability)}
+              {@render row(r, liability)}
             </button>
+            {@render refresher(a)}
+            </div>
             <div id="account-{a.id}" class="pb-3 pl-7" hidden={!isOpen}>
               {#if isOpen}
-                {@const t = topHoldings(a, portfolio.rules)}
-                <table class="w-full text-sm">
-                  <caption class="pb-1 text-left text-muted">
-                    {t.more ? `Top ${t.top.length} of ${t.top.length + t.more} holdings` : "Holdings"}, by share of this account
-                  </caption>
-                  <thead class="sr-only">
-                    <tr><th scope="col">Holding</th><th scope="col">Value</th><th scope="col">Share of account</th></tr>
-                  </thead>
-                  <tbody>
-                    {#each t.top as h (h.key)}
-                      {@const shown = displayTicker(h.ticker)}
-                      <tr class="border-t border-line">
-                        <th scope="row" class="py-2 pr-3 text-left font-normal wrap-anywhere">
-                          <span class="font-medium">{shown ?? h.name ?? "Unnamed holding"}</span>
-                          {#if shown && h.name && !h.ticker?.startsWith("TSP:") && h.name !== shown}<span class="block text-muted">{h.name}</span>{/if}
-                        </th>
-                        <td class="py-2 pr-3 text-right align-top tabular-nums text-muted">{minus(money(h.value))}</td>
-                        <td class="w-16 py-2 text-right align-top font-medium tabular-nums">{minus(pct(h.share, 1))}</td>
-                      </tr>
-                    {/each}
-                    {#if t.more}
-                      <tr class="border-t border-line text-muted">
-                        <th scope="row" class="py-2 pr-3 text-left font-normal">{t.more} more</th>
-                        <td class="py-2 pr-3 text-right tabular-nums">{minus(money(t.moreValue))}</td>
-                        <td class="w-16 py-2 text-right tabular-nums">{minus(pct(t.moreShare, 1))}</td>
-                      </tr>
-                    {/if}
-                  </tbody>
-                </table>
+                <TopHoldings account={a} />
                 <button type="button" class="btn-link text-sm" onclick={() => onedit(a.id)}>Edit account <span class="sr-only">{a.name}</span></button>
               {/if}
             </div>
           {:else}
-            <button type="button" class="flex min-h-14 w-full items-center gap-3 py-2.5 pl-7 text-left hover:bg-paper" onclick={() => onedit(a.id)}>
-              {@render row(a, r.amount, r.share, liability)}
-            </button>
+            <div class="flex items-center gap-1">
+              <button type="button" class="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2.5 pl-7 text-left hover:bg-paper" onclick={() => onedit(a.id)}>
+                {@render row(r, liability)}
+              </button>
+              {@render refresher(a)}
+            </div>
           {/if}
         </li>
       {/each}

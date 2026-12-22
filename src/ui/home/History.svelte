@@ -1,10 +1,14 @@
 <script lang="ts">
+import type { Point } from "../../core/history/history";
 import { today } from "../../core/portfolio/types";
 import { inRange } from "../../lib/chart";
 import { date, money0 } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
+import { TableSort } from "../../lib/table.svelte";
 import ClassShareChart from "./ClassShareChart.svelte";
 import NetWorthChart from "./NetWorthChart.svelte";
+import SortBar from "./SortBar.svelte";
+import SortHead from "./SortHead.svelte";
 
 const RANGES = [
   { id: "1m", label: "1M", days: 31 },
@@ -26,6 +30,15 @@ const change = $derived.by(() => {
 const anyEst = $derived(points.some((p) => p.est));
 const signed = (n: number) => `${n >= 0 ? "+" : "−"}${money0(Math.abs(n))}`;
 const signedPct = (f: number) => `${f >= 0 ? "+" : "−"}${(Math.abs(f) * 100).toFixed(1)}%`;
+const sort = new TableSort<Point>(
+  [
+    { id: "d", label: "Date", kind: "date", get: (p) => p.d },
+    { id: "nw", label: "Net worth", kind: "number", get: (p) => p.nw },
+    { id: "a", label: "Assets", kind: "number", get: (p) => p.a },
+    { id: "l", label: "Owed", kind: "number", get: (p) => p.l },
+  ],
+  [{ id: "d", dir: "desc" }],
+);
 </script>
 
 {#if !all.length}
@@ -75,18 +88,19 @@ const signedPct = (f: number) => `${f >= 0 ? "+" : "−"}${(Math.abs(f) * 100).t
 
       <details class="mt-4">
         <summary class="cursor-pointer text-sm font-medium">Show as a table</summary>
+        <SortBar {sort} what="days" />
         <div class="table-wrap mt-2 max-h-80 overflow-y-auto" role="region" aria-label="Net worth by day" tabindex="-1">
           <table class="w-full text-sm">
             <thead>
               <tr class="text-left text-muted">
-                <th scope="col" class="py-1.5 font-medium">Date</th>
-                <th scope="col" class="py-1.5 text-right font-medium">Net worth</th>
-                <th scope="col" class="py-1.5 text-right font-medium">Assets</th>
-                <th scope="col" class="py-1.5 text-right font-medium">Owed</th>
+                <SortHead {sort} id="d" />
+                <SortHead {sort} id="nw" right />
+                <SortHead {sort} id="a" right />
+                <SortHead {sort} id="l" right />
               </tr>
             </thead>
             <tbody>
-              {#each [...points].reverse() as p (p.d)}
+              {#each sort.apply(points) as p (p.d)}
                 <tr class="border-t border-line">
                   <th scope="row" class="py-1.5 text-left font-normal">{date(p.d)}{p.est ? " (est.)" : ""}</th>
                   <td class="py-1.5 text-right tabular-nums">{money0(p.nw)}</td>

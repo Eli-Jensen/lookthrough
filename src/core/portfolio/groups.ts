@@ -1,17 +1,18 @@
 // Accounts split into what you own and what you owe, sorted, each with its share of net worth,
 // plus the largest holdings inside one account.
 
+import { type Column, type SortKey, sortRows } from "../table/sort";
 import { effectiveSecurity, type Rules } from "./classify";
+import { TEMPLATES } from "./manual";
 import { type AccountRow, isBalanceOnly, type Summary, securityKey } from "./summary";
-import { type Account, isLiability, normalizeTicker } from "./types";
-
-export const ACCOUNT_SORTS = ["value", "name"] as const;
-export type AccountSort = (typeof ACCOUNT_SORTS)[number];
+import { type Account, isLiability, normalizeTicker, TAX_LABELS } from "./types";
 
 /** How you like things shown. Kept in the vault so it follows you to every device. */
 export interface SettingsDoc {
   v: 1;
-  accountSort?: AccountSort;
+  /** Before sorting by several columns: "value" or "name". Read, no longer written. */
+  accountSort?: "value" | "name";
+  accountSorts?: SortKey[];
 }
 
 export interface GroupRow<A extends Account = Account> {
@@ -20,7 +21,29 @@ export interface GroupRow<A extends Account = Account> {
   amount: number;
   /** Signed share of net worth (owed is negative); undefined when left out or net worth isn't positive. */
   share?: number;
+  /** What kind of account, in words. */
+  kind: string;
+  /** When its numbers are from (ISO date or time). */
+  updated?: string;
 }
+
+export const ACCOUNT_COLUMNS: Column<GroupRow>[] = [
+  { id: "value", label: "Amount", kind: "number", get: (r) => r.amount },
+  { id: "name", label: "Name", kind: "text", get: (r) => r.account.name },
+  { id: "institution", label: "Institution", kind: "text", get: (r) => r.account.institution },
+  { id: "kind", label: "Type", kind: "text", get: (r) => r.kind },
+  { id: "updated", label: "Last updated", kind: "date", get: (r) => r.updated },
+];
+export const DEFAULT_ACCOUNT_SORTS: SortKey[] = [{ id: "value", dir: "desc" }];
+
+export function accountSorts(s: SettingsDoc): SortKey[] {
+  const known = (s.accountSorts ?? []).filter((k) => ACCOUNT_COLUMNS.some((c) => c.id === k.id));
+  if (known.length) return known;
+  return s.accountSort === "name" ? [{ id: "name", dir: "asc" }] : DEFAULT_ACCOUNT_SORTS;
+}
+
+export const accountKind = (a: Account) =>
+  a.manual ? TEMPLATES[a.manual.template].label : isLiability(a) ? (a.type === "loan" ? "Loan" : "Credit card") : TAX_LABELS[a.taxBucket];
 
 export interface AccountGroup<A extends Account = Account> {
   id: "assets" | "liabilities";
@@ -34,15 +57,24 @@ const byName = (x: GroupRow, y: GroupRow) =>
   x.account.name.localeCompare(y.account.name, "en", { sensitivity: "base", numeric: true }) || x.account.id.localeCompare(y.account.id);
 
 /** Assets and liabilities as shares of net worth: the two add up to 100%. */
-export function groupAccounts(s: Pick<Summary, "accounts" | "assets" | "liabilities" | "netWorth">, sort: AccountSort): AccountGroup[] {
+export function groupAccounts(
+  s: Pick<Summary, "accounts" | "assets" | "liabilities" | "netWorth">,
+  sorts: readonly SortKey[],
+  updated: (a: Account) => string | undefined = (a) => a.asOf,
+): AccountGroup[] {
   const share = (signed: number) => (s.netWorth > 0 ? signed / s.netWorth : undefined);
   const group = (id: AccountGroup["id"], total: number, of: (r: AccountRow) => number): AccountGroup => {
     const sign = id === "assets" ? 1 : -1;
     const rows = s.accounts
       .filter((r) => isLiability(r.account) === (id === "liabilities"))
-      .map((r) => ({ account: r.account, amount: of(r), share: r.account.excluded ? undefined : share(sign * of(r)) }));
-    rows.sort(sort === "name" ? byName : (x, y) => y.amount - x.amount || byName(x, y));
-    return { id, total, share: share(sign * total), rows };
+      .map((r) => ({
+        account: r.account,
+        amount: of(r),
+        share: r.account.excluded ? undefined : share(sign * of(r)),
+        kind: accountKind(r.account),
+        updated: updated(r.account),
+      }));
+    return { id, total, share: share(sign * total), rows: sortRows(rows.sort(byName), sorts, ACCOUNT_COLUMNS) };
   };
   return [group("assets", s.assets, (r) => r.value), group("liabilities", s.liabilities, (r) => r.owed)];
 }

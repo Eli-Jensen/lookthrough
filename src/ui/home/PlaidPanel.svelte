@@ -2,10 +2,14 @@
 // Plaid with the user's own keys. Keys and access tokens live only in the encrypted vault and
 // pass through our relay on each call; the relay stores and logs nothing.
 import { TRIAL_ITEM_CAP } from "../../core/portfolio/plaid";
+import { AUTO_PULL_AFTER_MS, PULL_EVERY_MS, PULLS_PER_DAY, refreshState } from "../../core/portfolio/refresh";
 import { isBalanceOnly } from "../../core/portfolio/summary";
-import { ago } from "../../lib/format";
+import { clock } from "../../lib/clock.svelte";
+import { ago, until } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
 import Dialog from "./Dialog.svelte";
+import FreshTag from "./FreshTag.svelte";
+import RefreshIcon from "./RefreshIcon.svelte";
 
 let { onmessage }: { onmessage: (m: string) => void } = $props();
 
@@ -124,13 +128,24 @@ const left = $derived(s ? TRIAL_ITEM_CAP - s.itemsCreated : TRIAL_ITEM_CAP);
     </p>
     <ul class="mt-4 divide-y divide-line">
       {#each s.items as it (it.itemId)}
+        {@const rs = refreshState(it, clock.now)}
         <li class="flex flex-wrap items-center justify-between gap-3 py-3">
           <div>
-            <p class="font-medium">{it.institution || "Connection"}</p>
-            <p class="hint">Synced {ago(it.lastSync)}</p>
+            <p class="flex flex-wrap items-center gap-2 font-medium">{it.institution || "Connection"} <FreshTag item={it} /></p>
+            <p class="hint">
+              {#if it.dataAsOf}Numbers from {ago(it.dataAsOf, clock.now)}, checked {ago(it.lastSync, clock.now)}{:else}Checked {ago(it.lastSync, clock.now)}{/if}
+            </p>
+            {#if rs.canPull}
+              <p class="hint">
+                {rs.pullsLeft} of {PULLS_PER_DAY} on-demand updates left today{#if rs.nextPull}, next one {until(rs.nextPull, clock.now)}{/if}
+              </p>
+            {/if}
             {#if it.error}<p class="mt-1 text-sm text-amber">{it.error.message}</p>{/if}
           </div>
           <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn-secondary min-h-10 px-3 text-sm" disabled={!!busy || portfolio.syncing || rs.kind === "wait"} onclick={() => run("refresh", async () => onmessage(await portfolio.refresh([it.itemId])))}>
+              <RefreshIcon spinning={portfolio.refreshing.has(it.itemId)} />{portfolio.refreshing.has(it.itemId) ? "Refreshing…" : "Refresh"}<span class="sr-only"> {it.institution}</span>
+            </button>
             {#if itemsNeedingHoldings.has(it.itemId)}
               <button type="button" class="btn-secondary min-h-10 px-3 text-sm" disabled={!!busy} onclick={() => run("re", () => portfolio.reconnect(it.itemId, { holdings: true }))}>
                 Add holdings access
@@ -157,14 +172,17 @@ const left = $derived(s ? TRIAL_ITEM_CAP - s.itemsCreated : TRIAL_ITEM_CAP);
     <div class="mt-4 flex flex-wrap gap-3">
       <button type="button" class="btn-primary" disabled={!!busy || left <= 0} onclick={() => startConnect("investments")}>Connect an investment account</button>
       <button type="button" class="btn-secondary" disabled={!!busy || left <= 0} onclick={() => startConnect("bank")}>Connect a bank or card</button>
-      <button type="button" class="btn-secondary" disabled={!!busy || portfolio.syncing || !s.items.length} onclick={() => run("sync", () => portfolio.sync())}>
-        {portfolio.syncing ? "Syncing…" : "Sync now"}
-      </button>
     </div>
     {#if left <= 0}<p class="hint mt-2">All {TRIAL_ITEM_CAP} free connections are used. Add accounts by hand or with a positions file instead.</p>{/if}
     <p class="hint mt-3">
       Investment accounts: brokerages, IRAs, 401(k)s, HSAs. Bank or card: checking, savings, credit cards and loans. One login covers
-      every account at that institution.
+      every account at that institution, so refreshing one refreshes them all.
+    </p>
+    <p class="hint mt-2">
+      Plaid updates your accounts by itself about once a day. For investments, Refresh asks for new numbers right away, at most every
+      {PULL_EVERY_MS / 60000} minutes and {PULLS_PER_DAY} times a day per connection. That's well inside Plaid's own limit of 20 a day. For
+      banks and cards it reads the latest Plaid has, which is free. Unlocking does the same for you, asking for new investment numbers when
+      they're over {AUTO_PULL_AFTER_MS / 3600000} hours old.
     </p>
     <div class="mt-4 flex flex-wrap gap-x-4 border-t border-line pt-3">
       <button type="button" class="btn-link text-sm" onclick={() => (editingKeys = true)}>Change keys</button>

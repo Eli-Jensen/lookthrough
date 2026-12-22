@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { emptyRules } from "./classify";
-import { groupAccounts, hasHoldings, topHoldings } from "./groups";
+import { accountSorts, groupAccounts, hasHoldings, topHoldings } from "./groups";
 import { summarize } from "./summary";
 import type { Account, Position } from "./types";
 
@@ -18,6 +18,7 @@ const acct = (name: string, positions: Position[], extra: Partial<Account> = {})
 });
 const owed = (name: string, amount: number, extra: Partial<Account> = {}) => acct(name, [], { type: "credit", owed: amount, ...extra });
 
+const BY_VALUE = [{ id: "value", dir: "desc" as const }];
 const rules = emptyRules();
 const sum = (accounts: Account[]) => summarize(accounts, rules, "2026-12-18");
 const names = (g: { rows: { account: Account }[] }) => g.rows.map((r) => r.account.name);
@@ -32,7 +33,7 @@ describe("groupAccounts", () => {
   ]);
 
   test("splits what you own from what you owe, and the shares add up to 100% of net worth", () => {
-    const [a, l] = groupAccounts(s, "value");
+    const [a, l] = groupAccounts(s, BY_VALUE);
     expect([a.id, a.total, l.id, l.total]).toEqual(["assets", 1200, "liabilities", 200]);
     expect(a.share).toBeCloseTo(1.2);
     expect(l.share).toBeCloseTo(-0.2);
@@ -42,18 +43,35 @@ describe("groupAccounts", () => {
   });
 
   test("sorts by value, largest first, or by name ignoring case", () => {
-    expect(groupAccounts(s, "value").map(names)).toEqual([
+    expect(groupAccounts(s, BY_VALUE).map(names)).toEqual([
       ["Gamma", "beta", "Alpha"],
       ["Loan", "Visa"],
     ]);
-    expect(groupAccounts(s, "name").map(names)).toEqual([
+    expect(groupAccounts(s, [{ id: "name", dir: "asc" }]).map(names)).toEqual([
       ["Alpha", "beta", "Gamma"],
       ["Loan", "Visa"],
     ]);
   });
 
+  test("sorts by several columns, and by when each account was updated", () => {
+    const by = (...ids: string[]) =>
+      groupAccounts(
+        s,
+        ids.map((id) => ({ id, dir: id === "updated" ? "desc" : "asc" })),
+        (a) => (a.name === "Alpha" ? "2026-12-22T10:00:00Z" : "2026-12-01"),
+      ).map(names);
+    expect(by("kind", "name")[1]).toEqual(["Visa", "Loan"]); // credit card, then loan
+    expect(by("updated", "value")[0]).toEqual(["Alpha", "beta", "Gamma"]);
+  });
+
+  test("the saved sort: older single choices still work, unknown columns are ignored", () => {
+    expect(accountSorts({ v: 1 })).toEqual(BY_VALUE);
+    expect(accountSorts({ v: 1, accountSort: "name" })).toEqual([{ id: "name", dir: "asc" }]);
+    expect(accountSorts({ v: 1, accountSort: "name", accountSorts: [{ id: "gone", dir: "asc" }, ...BY_VALUE] })).toEqual(BY_VALUE);
+  });
+
   test("an account left out of totals is listed without a share", () => {
-    const [a] = groupAccounts(sum([acct("In", [pos("1", "VTI", 100)]), acct("Out", [pos("1", "VTI", 900)], { excluded: true })]), "value");
+    const [a] = groupAccounts(sum([acct("In", [pos("1", "VTI", 100)]), acct("Out", [pos("1", "VTI", 900)], { excluded: true })]), BY_VALUE);
     expect(a.total).toBe(100);
     expect(a.share).toBe(1);
     expect(a.rows.map((r) => [r.account.name, r.amount, r.share])).toEqual([
@@ -63,7 +81,7 @@ describe("groupAccounts", () => {
   });
 
   test("no shares when net worth isn't positive", () => {
-    const [a, l] = groupAccounts(sum([acct("A", [pos("1", "VTI", 100)]), owed("Loan", 500)]), "value");
+    const [a, l] = groupAccounts(sum([acct("A", [pos("1", "VTI", 100)]), owed("Loan", 500)]), BY_VALUE);
     expect([a.share, a.rows[0].share, l.share, l.rows[0].share]).toEqual([undefined, undefined, undefined, undefined]);
   });
 });

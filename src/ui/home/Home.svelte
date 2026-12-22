@@ -4,6 +4,7 @@ import { onMount } from "svelte";
 import { app } from "../../lib/app.svelte";
 import { portfolio } from "../../lib/portfolio.svelte";
 import Accounts from "./Accounts.svelte";
+import FreshBar from "./FreshBar.svelte";
 import History from "./History.svelte";
 import Holdings from "./Holdings.svelte";
 import Overview from "./Overview.svelte";
@@ -60,6 +61,12 @@ const reviewCount = $derived(portfolio.summary.review.length);
 
 {#if !portfolio.loaded}
   <p class="hint py-16 text-center">Decrypting your portfolio…</p>
+{:else}
+  <FreshBar />
+{/if}
+
+{#if !portfolio.loaded}
+  <!-- still decrypting -->
 {:else if section === "overview"}
   <Overview />
 {:else if section === "holdings"}

@@ -117,9 +117,11 @@ describe("sync", () => {
       "accounts_get:access-sandbox-1",
       "investments_holdings_get:access-sandbox-1",
       "investments_refresh:access-sandbox-1",
+      "item_get:access-sandbox-1",
       "accounts_get:access-sandbox-2",
     ]);
     expect(r.items[0].refreshed).toBe(true);
+    expect(r.items[0].pulls).toHaveLength(1); // counts toward the daily allowance
     expect(r.items[1].error?.code).toBe("ITEM_LOGIN_REQUIRED");
     expect(r.errors[0].message).toMatch(/sign in again/);
     expect(r.accounts.map((a) => a.id)).toEqual(["plaid-acc-ira", "kept"]);
@@ -128,6 +130,37 @@ describe("sync", () => {
       { id: "balance", security: { name: "Rollover IRA …1234 balance", plaidSecurityId: "balance-acc-ira" }, value: 1110 },
     ]);
     expect(r.accounts[0].plaid?.holdingsShared).toBe(true);
+  });
+});
+
+describe("asking for new numbers", () => {
+  const run = async (pull: string[], refresh: () => unknown = () => ({})) => {
+    const calls: string[] = [];
+    const call: PlaidCall = async <T>(op: string) => {
+      calls.push(op);
+      if (op === "investments_refresh") return refresh() as T;
+      if (op === "accounts_get") return { item: pItem, accounts: [ira] } as T;
+      if (op === "investments_holdings_get") return holdings as T;
+      return { status: { investments: { last_successful_update: "2026-12-22T17:00:00Z" }, transactions: null } } as T;
+    };
+    return { calls, r: await syncAll(call, [item], [], "2026-12-22", new Set(pull)) };
+  };
+
+  test("only for the connections asked for, before reading; says how old the data is", async () => {
+    const { calls, r } = await run(["item-1"]);
+    expect(calls).toEqual(["investments_refresh", "accounts_get", "investments_holdings_get", "item_get"]);
+    expect(r.items[0].dataAsOf).toBe("2026-12-22T17:00:00Z");
+    expect((await run([])).calls).not.toContain("investments_refresh");
+  });
+
+  test("a refusal still reads what Plaid has, and is remembered", async () => {
+    const { r } = await run(["item-1"], () => {
+      throw new PlaidApiError(400, "CREDITS_EXHAUSTED", "no more");
+    });
+    expect(r.errors).toEqual([]);
+    expect(r.accounts[0].positions.length).toBeGreaterThan(1);
+    expect(r.items[0].pullError?.code).toBe("CREDITS_EXHAUSTED");
+    expect(r.items[0].error).toBeUndefined();
   });
 });
 

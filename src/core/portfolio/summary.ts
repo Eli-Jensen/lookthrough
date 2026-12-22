@@ -164,7 +164,7 @@ export function summarize(accounts: readonly (Account & { unpriced?: string[] })
         label: `${a.institution} · ${a.name}: ${a.plaid?.balanceMissing ? "no balance or holdings" : "only a total balance"}`,
         value: a.plaid?.balanceMissing ? undefined : round2(value),
         detail: a.plaid?.holdingsShared
-          ? "Holdings usually arrive within a few minutes of linking. Use Sync to check again."
+          ? "Holdings usually arrive within a few minutes of linking. Use Refresh to check again."
           : "This connection shares balances but not holdings. Add holdings access (it doesn't use up a connection), or set what the balance is invested in.",
       });
   }
