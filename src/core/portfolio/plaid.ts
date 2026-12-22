@@ -179,6 +179,7 @@ export function mapItem({ item, accounts, holdings, liabilities, on }: MapInput)
         type: pa.type,
         subtype: pa.subtype ?? undefined,
         holdingsShared: item.products?.includes("investments") ?? !!holdings,
+        ...(pa.balances.current == null ? { balanceMissing: true } : {}),
       },
     };
     const current = pa.balances.current ?? 0;

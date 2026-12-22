@@ -72,6 +72,14 @@ describe("mapping", () => {
     expect(a.positions[0].security).toMatchObject({ plaidSecurityId: "s-vti", plaidType: "etf" });
   });
 
+  test("a balance the institution didn't send is marked, so 0 isn't read as empty", () => {
+    const [empty, unknown] = [0, null].map(
+      (current) => mapItem({ item, accounts: [{ ...ira, balances: { current } }], on: "2026-12-14" })[0],
+    );
+    expect(empty.plaid?.balanceMissing).toBeUndefined();
+    expect(unknown.plaid?.balanceMissing).toBe(true);
+  });
+
   test("bank balance is cash; card balance is owed with its APR", () => {
     const accounts = [
       { account_id: "chk", name: "Checking", mask: "0001", type: "depository", subtype: "checking", balances: { current: 50 } },
