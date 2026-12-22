@@ -15,6 +15,10 @@ const DAY = 24 * 60 * MIN;
 export const PULL_EVERY_MS = 30 * MIN;
 export const PULLS_PER_DAY = 6;
 export const CHECK_EVERY_MS = MIN;
+/** Opening the app asks for new numbers when they're older than this… */
+export const AUTO_PULL_AFTER_MS = 4 * 60 * MIN;
+/** …and always leaves this many of the day's pulls for the Refresh button. */
+export const KEPT_FOR_BUTTON = 2;
 
 /** Plaid said no in a way that trying again soon won't change. */
 const STOP_CODES = new Set([
@@ -51,6 +55,24 @@ export function refreshState(it: PlaidItem, now: number): RefreshState {
   const checked = it.lastSync ? Date.parse(it.lastSync) : 0;
   return { kind: now - checked < CHECK_EVERY_MS ? "wait" : "check", canPull, pullsLeft, ...(canPull ? wait : {}) };
 }
+
+const time = (iso: string | undefined) => (iso ? Date.parse(iso) : 0);
+
+/** Whether opening the app should pull, not just check. */
+export function autoPull(it: PlaidItem, now: number): boolean {
+  const s = refreshState(it, now);
+  const newest = Math.max(time(it.dataAsOf), time(pullsInDay(it, now).at(-1)));
+  return s.kind === "pull" && s.pullsLeft > KEPT_FOR_BUTTON && now - newest > AUTO_PULL_AFTER_MS;
+}
+
+/** Old enough to warn about. Bank data can't be hurried and comes about daily, so it gets longer. */
+export function isOutdated(it: PlaidItem, now: number): boolean {
+  const limit = it.products?.includes("investments") ? DAY : 2 * DAY;
+  return now - time(it.dataAsOf ?? it.lastSync) > limit;
+}
+
+/** The last refresh failed, other than a new connection still being prepared. */
+export const refreshFailed = (it: PlaidItem) => !!it.error && it.error.code !== "PRODUCT_NOT_READY";
 
 /** Note a pull before it's made, so closing the tab midway still counts it. */
 export const logPull = (it: PlaidItem, now: number): PlaidItem => ({ ...it, pulls: [...pullsInDay(it, now), new Date(now).toISOString()] });

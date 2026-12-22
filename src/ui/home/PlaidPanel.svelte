@@ -2,12 +2,13 @@
 // Plaid with the user's own keys. Keys and access tokens live only in the encrypted vault and
 // pass through our relay on each call; the relay stores and logs nothing.
 import { TRIAL_ITEM_CAP } from "../../core/portfolio/plaid";
-import { PULL_EVERY_MS, PULLS_PER_DAY, refreshState } from "../../core/portfolio/refresh";
+import { AUTO_PULL_AFTER_MS, PULL_EVERY_MS, PULLS_PER_DAY, refreshState } from "../../core/portfolio/refresh";
 import { isBalanceOnly } from "../../core/portfolio/summary";
 import { clock } from "../../lib/clock.svelte";
 import { ago, until } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
 import Dialog from "./Dialog.svelte";
+import FreshTag from "./FreshTag.svelte";
 import RefreshIcon from "./RefreshIcon.svelte";
 
 let { onmessage }: { onmessage: (m: string) => void } = $props();
@@ -130,7 +131,7 @@ const left = $derived(s ? TRIAL_ITEM_CAP - s.itemsCreated : TRIAL_ITEM_CAP);
         {@const rs = refreshState(it, clock.now)}
         <li class="flex flex-wrap items-center justify-between gap-3 py-3">
           <div>
-            <p class="font-medium">{it.institution || "Connection"}</p>
+            <p class="flex flex-wrap items-center gap-2 font-medium">{it.institution || "Connection"} <FreshTag item={it} /></p>
             <p class="hint">
               {#if it.dataAsOf}Numbers from {ago(it.dataAsOf, clock.now)}, checked {ago(it.lastSync, clock.now)}{:else}Checked {ago(it.lastSync, clock.now)}{/if}
             </p>
@@ -180,7 +181,8 @@ const left = $derived(s ? TRIAL_ITEM_CAP - s.itemsCreated : TRIAL_ITEM_CAP);
     <p class="hint mt-2">
       Plaid updates your accounts by itself about once a day. For investments, Refresh asks for new numbers right away, at most every
       {PULL_EVERY_MS / 60000} minutes and {PULLS_PER_DAY} times a day per connection. That's well inside Plaid's own limit of 20 a day. For
-      banks and cards it reads the latest Plaid has, which is free.
+      banks and cards it reads the latest Plaid has, which is free. Unlocking does the same for you, asking for new investment numbers when
+      they're over {AUTO_PULL_AFTER_MS / 3600000} hours old.
     </p>
     <div class="mt-4 flex flex-wrap gap-x-4 border-t border-line pt-3">
       <button type="button" class="btn-link text-sm" onclick={() => (editingKeys = true)}>Change keys</button>

@@ -57,7 +57,7 @@ const taxSort = new TableSort<[TaxBucket, number]>(
 {:else}
   <section aria-labelledby="nw" class="card">
     <h1 id="nw" class="text-sm font-medium tracking-wide text-muted uppercase">Net worth</h1>
-    <p class="mt-1 font-serif text-4xl font-semibold tabular-nums sm:text-5xl">{money0(s.netWorth)}</p>
+    <p class="mt-1 font-serif text-4xl font-semibold tabular-nums sm:text-5xl" class:text-muted={portfolio.syncing}>{money0(s.netWorth)}</p>
     <dl class="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
       <div class="rounded-xl bg-paper p-4">
         <dt class="text-sm text-muted">Assets</dt>
@@ -92,7 +92,7 @@ const taxSort = new TableSort<[TaxBucket, number]>(
         </button>
       {/if}
     </p>
-    {#each portfolio.problems as p (p)}
+    {#each portfolio.problems.filter((p) => !p.startsWith("sync:")) as p (p)}
       <p class="mt-3 rounded-xl bg-amber-bg px-4 py-2 text-sm text-amber">{p.slice(p.indexOf(":") + 1)}</p>
     {/each}
   </section>

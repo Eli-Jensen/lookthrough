@@ -38,7 +38,7 @@ import {
   repriceLive,
   syncAll,
 } from "../core/portfolio/plaid";
-import { logPull, refreshState } from "../core/portfolio/refresh";
+import { autoPull, logPull, refreshState } from "../core/portfolio/refresh";
 import { type Summary, summarize } from "../core/portfolio/summary";
 import { checkTargets, type TargetsDoc } from "../core/portfolio/targets";
 import { type Account, isLiability, normalizeTicker, type PriceBook, type TaxBucket, today } from "../core/portfolio/types";
@@ -70,7 +70,8 @@ interface PricesDoc {
 }
 
 const PRICE_TTL_MS = 6 * 3600 * 1000;
-const SYNC_TTL_MS = 20 * 3600 * 1000;
+/** Opening the app updates prices older than this. */
+const OPEN_PRICE_TTL_MS = 30 * 60 * 1000;
 
 const newId = (prefix: string) => `${prefix}-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
 
@@ -91,6 +92,8 @@ class Portfolio {
   syncing = $state(false);
   /** Connections being refreshed right now. */
   refreshing = $state.raw<ReadonlySet<string>>(new Set());
+  /** Just unlocked, and the first refresh is still to come or under way. */
+  starting = $state(false);
   pricing = $state(false);
   /** Last sync/price problem, shown on the dashboard (not the global error banner). */
   problems = $state.raw<string[]>([]);
@@ -143,8 +146,12 @@ class Portfolio {
     this.loaded = true;
     void this.#loadFunds();
     // Fill the days since the last visit from the holdings we had then, before syncing changes them.
+    this.starting = true;
     void this.#backfill()
       .then(() => this.autoRefresh())
+      .finally(() => {
+        if (this.#secure === secure) this.starting = false;
+      })
       .then(() => this.#scheduleRecord());
   }
 
@@ -152,6 +159,7 @@ class Portfolio {
   close() {
     this.#secure = null;
     this.loaded = false;
+    this.starting = false;
     this.stored = [];
     this.prefs = {};
     this.rules = emptyRules();
@@ -165,11 +173,18 @@ class Portfolio {
     clearTimeout(this.#recordTimer);
   }
 
+  /**
+   * On unlock: read the latest from every connection, and ask for new investment numbers where
+   * they're hours old (autoPull). Saved numbers show meanwhile.
+   */
   async autoRefresh() {
-    const stale = (iso: string | undefined, ttl: number) => !iso || Date.now() - Date.parse(iso) > ttl;
-    const lastSync = this.plaid?.items.map((i) => i.lastSync ?? "").sort()[0];
-    if (this.plaid?.items.length && stale(lastSync, SYNC_TTL_MS)) await this.sync();
-    if (this.#needsPrices() || stale(this.prices?.fetchedAt, PRICE_TTL_MS)) await this.refreshPrices();
+    const old = (iso: string | undefined) => !iso || Date.now() - Date.parse(iso) > OPEN_PRICE_TTL_MS;
+    if (this.#needsPrices() || old(this.prices?.fetchedAt)) await this.refreshPrices();
+    const now = Date.now();
+    const due = (this.plaid?.items ?? []).filter((i) => refreshState(i, now).kind !== "wait");
+    if (due.length) await this.#pullOrCheck(due, new Set(due.filter((i) => autoPull(i, now)).map((i) => i.itemId)), now);
+    if (this.#secure && this.#needsPrices()) await this.refreshPrices(); // for anything newly bought
+    clock.tick();
   }
 
   // ---- persistence ----------------------------------------------------------------------
@@ -576,6 +591,16 @@ class Portfolio {
     }
   }
 
+  async #pullOrCheck(targets: PlaidItem[], pull: ReadonlySet<string>, now: number) {
+    if (!this.plaid) return;
+    const ids = new Set(targets.map((i) => i.itemId));
+    if (pull.size) {
+      this.plaid = { ...this.plaid, items: this.plaid.items.map((i) => (pull.has(i.itemId) ? logPull(i, now) : i)) };
+      await this.#savePlaid();
+    }
+    await this.#syncItems(this.plaid?.items.filter((i) => ids.has(i.itemId)) ?? [], pull);
+  }
+
   /**
    * Refresh some connections (or all of them, plus prices). Investment ones get new numbers from
    * the institution when the limits in refresh.ts allow, else the latest Plaid has. Returns what
@@ -590,14 +615,7 @@ class Portfolio {
     if (!targets.length) return "Already refreshed less than a minute ago.";
     const ids = new Set(targets.map((i) => i.itemId));
     const pull = new Set(targets.filter((i) => states.get(i.itemId)!.kind === "pull").map((i) => i.itemId));
-    if (pull.size) {
-      this.plaid = { ...this.plaid, items: this.plaid.items.map((i) => (pull.has(i.itemId) ? logPull(i, now) : i)) };
-      await this.#savePlaid();
-    }
-    await this.#syncItems(
-      this.plaid.items.filter((i) => ids.has(i.itemId)),
-      pull,
-    );
+    await this.#pullOrCheck(targets, pull, now);
     if (!this.plaid) return ""; // locked meanwhile
     clock.tick();
 

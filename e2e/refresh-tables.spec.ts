@@ -28,6 +28,7 @@ const bankAccounts = [
 
 async function fakePlaid(page: Page) {
   const calls: string[] = [];
+  const fake = { calls, dataAt: START.getTime() - 5 * 3600e3, hold: null as Promise<void> | null };
   await page.route(
     (url) => url.port === "8787" && url.pathname.startsWith("/plaid/"),
     async (route) => {
@@ -56,20 +57,21 @@ async function fakePlaid(page: Page) {
         item_get: {
           item,
           status: {
-            [invest ? "investments" : "transactions"]: { last_successful_update: new Date(START.getTime() - 5 * 3600e3).toISOString() },
+            [invest ? "investments" : "transactions"]: { last_successful_update: new Date(fake.dataAt).toISOString() },
           },
         },
       };
+      if (op === "investments_refresh" && fake.hold) await fake.hold;
       return route.fulfill({ json: json[op] ?? {}, headers: cors });
     },
   );
-  return calls;
+  return fake;
 }
 
 async function openLinked(page: Page) {
   await page.clock.install({ time: START });
   await fakePrices(page, {});
-  const calls = await fakePlaid(page);
+  const fake = await fakePlaid(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Try it without an account" }).click();
   await createVault(page);
@@ -91,12 +93,12 @@ async function openLinked(page: Page) {
     ),
   });
   await expect(page.getByRole("status").filter({ hasText: "Imported 2 connections" })).toBeVisible();
-  return calls;
+  return fake;
 }
 
 test("refresh: shows how old each account is, and keeps within the limits", async ({ page }, info) => {
   const done = watchForProblems(page);
-  const calls = await openLinked(page);
+  const { calls } = await openLinked(page);
   const pulls = () => calls.filter((c) => c.endsWith("investments_refresh"));
   const roth = page.getByRole("button", { name: /^Example Roth/ });
   await expect(roth).toContainText("Updated 5 hr ago · checked just now");
@@ -126,8 +128,11 @@ test("refresh: shows how old each account is, and keeps within the limits", asyn
   await page.clock.fastForward(30 * 60_000);
   await unlock(page);
   await page.getByRole("link", { name: "Accounts" }).click();
+  // Unlocking read the latest, but left asking for new numbers to the button: the last pull was recent.
+  await expect.poll(() => calls.filter((c) => c === "invest:accounts_get").length).toBe(2);
+  expect(pulls()).toEqual([]);
   await page.getByRole("button", { name: "Refresh all" }).click();
-  await expect(page.getByRole("status").first()).toHaveText("Refreshed Example Invest and Example Bank.");
+  await expect(page.getByRole("status").first()).toContainText("Refreshed Example Invest");
   expect(pulls()).toEqual(["invest:investments_refresh"]);
   await expect(page.getByText("4 of 6 on-demand updates left today")).toBeVisible();
 
@@ -143,6 +148,46 @@ test("refresh: shows how old each account is, and keeps within the limits", asyn
   await sort.getByRole("button", { name: "Add a column" }).click();
   await expect(sort.getByLabel("Then by")).toHaveValue("value");
   await expect(page.locator("#group-assets > li button[class*=min-h-14]")).toHaveText([/Checking/, /Taxable/, /Roth/]);
+  done();
+});
+
+test("unlocking asks for new numbers when they're old, and shows it on every page", async ({ page }, info) => {
+  const done = watchForProblems(page);
+  const fake = await openLinked(page);
+  await page.getByRole("link", { name: "Overview" }).click();
+  await expect(page.getByText("Some numbers are out of date")).toHaveCount(0);
+
+  // Three days later: it locked itself, and Plaid hasn't heard from either institution since.
+  let release = () => {};
+  fake.hold = new Promise((r) => {
+    release = r;
+  });
+  fake.calls.length = 0;
+  await page.clock.fastForward(3 * 24 * 3600e3);
+  await unlock(page);
+  await expect(page.getByText(/^Refreshing Example Invest and Example Bank…/)).toBeVisible();
+  await expect(page.locator("#nw + p")).toHaveText("$9,800"); // saved numbers show meanwhile
+  await axe(page);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/refreshing-overview-${info.project.name}.png` });
+  await page.getByRole("link", { name: "Accounts" }).click();
+  await expect(page.getByRole("button", { name: /^Example Roth/ })).toContainText("Refreshing…");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/refreshing-accounts-${info.project.name}.png` });
+  release();
+
+  // It read everything, but the numbers are still old: say so, by connection and by account.
+  await expect(page.getByText("Some numbers are out of date")).toBeVisible();
+  expect(fake.calls.filter((c) => c.endsWith("investments_refresh"))).toEqual(["invest:investments_refresh"]);
+  await expect(page.getByRole("button", { name: /^Example Roth/ })).toContainText("Out of date");
+  await axe(page);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/outdated-accounts-${info.project.name}.png` });
+  await page.getByRole("link", { name: "Holdings" }).click();
+  await expect(page.getByText("Example Bank: numbers from 3 days ago.")).toBeVisible();
+
+  // New numbers arrive: the warning goes.
+  fake.dataAt = START.getTime() + 3 * 24 * 3600e3;
+  await page.clock.fastForward(2 * 60_000);
+  await page.getByRole("button", { name: "Refresh all" }).click();
+  await expect(page.getByText("Some numbers are out of date")).toHaveCount(0);
   done();
 });
 

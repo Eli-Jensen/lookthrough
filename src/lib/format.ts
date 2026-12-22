@@ -33,6 +33,8 @@ export function ago(iso: string | undefined, now = Date.now()): string {
   if (mins < 60) return `${mins} min ago`;
   const h = Math.round(mins / 60);
   if (h < 36) return `${h} hr ago`;
+  const d = Math.round(h / 24);
+  if (d <= 14) return `${d} days ago`;
   return date(iso);
 }
 

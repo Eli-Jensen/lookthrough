@@ -11,6 +11,7 @@ import { clock } from "../../lib/clock.svelte";
 import { ago, date as fmtDate, money, pct } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
 import { TableSort } from "../../lib/table.svelte";
+import FreshTag from "./FreshTag.svelte";
 import RefreshIcon from "./RefreshIcon.svelte";
 import SortBar from "./SortBar.svelte";
 import TopHoldings from "./TopHoldings.svelte";
@@ -109,12 +110,11 @@ async function refresh(itemId: string) {
       {#if st?.stale}· <span class="text-amber">update due</span>{/if}
     </span>
     <span class="hint block">
-      {#if portfolio.refreshing.has(a.plaid?.itemId ?? "")}Refreshing…{:else}{updated(a)}{/if}
-      {#if portfolio.itemOf(a)?.error}· <span class="text-amber">couldn't refresh</span>{/if}
+      {updated(a)} <FreshTag item={portfolio.itemOf(a)} />
     </span>
   </span>
   <span class="flex-none text-right tabular-nums">
-    <span class="block" class:text-muted={a.excluded}>{amount(r.amount, liability)}</span>
+    <span class="block" class:text-muted={a.excluded || portfolio.refreshing.has(a.plaid?.itemId ?? "")}>{amount(r.amount, liability)}</span>
     <span class="hint block">{share(r.share)}{#if r.share !== undefined}<span class="sr-only"> of net worth</span>{/if}</span>
   </span>
 {/snippet}

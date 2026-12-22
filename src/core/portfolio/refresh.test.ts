@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PlaidItem } from "./plaid";
-import { logPull, PULLS_PER_DAY, refreshState } from "./refresh";
+import { autoPull, isOutdated, KEPT_FOR_BUTTON, logPull, PULLS_PER_DAY, refreshState } from "./refresh";
 
 const NOW = Date.parse("2026-12-22T18:00:00Z");
 const MIN = 60_000;
@@ -45,4 +45,30 @@ describe("refreshState", () => {
   test("logging a pull drops the ones older than a day", () => {
     expect(logPull(item({ pulls: [ago(2000), ago(60)] }), NOW).pulls).toEqual([ago(60), ago(0)]);
   });
+});
+
+describe("autoPull", () => {
+  const HR = 60;
+  test("pulls when the numbers are over four hours old", () => {
+    expect(autoPull(item({ dataAsOf: ago(5 * HR) }), NOW)).toBe(true);
+    expect(autoPull(item(), NOW)).toBe(true); // age unknown
+    expect(autoPull(item({ dataAsOf: ago(3 * HR) }), NOW)).toBe(false);
+  });
+  test("a recent pull counts even if the institution's date didn't move", () => {
+    expect(autoPull(item({ dataAsOf: ago(30 * HR), pulls: [ago(2 * HR)] }), NOW)).toBe(false);
+  });
+  test("never for a bank, and leaves some of the day's pulls for the button", () => {
+    expect(autoPull(item({ products: ["transactions"], dataAsOf: ago(50 * HR) }), NOW)).toBe(false);
+    const used = Array.from({ length: PULLS_PER_DAY - KEPT_FOR_BUTTON }, (_, i) => ago((20 - i) * HR));
+    expect(autoPull(item({ dataAsOf: ago(20 * HR), pulls: used }), NOW)).toBe(false);
+    expect(autoPull(item({ dataAsOf: ago(20 * HR), pulls: used.slice(1) }), NOW)).toBe(true);
+  });
+});
+
+test("outdated: a day for investments, two for a bank, by the institution's date over our check", () => {
+  expect(isOutdated(item({ dataAsOf: ago(25 * 60), lastSync: ago(1) }), NOW)).toBe(true);
+  expect(isOutdated(item({ dataAsOf: ago(23 * 60) }), NOW)).toBe(false);
+  const bank = { products: ["transactions"] };
+  expect(isOutdated(item({ ...bank, dataAsOf: ago(47 * 60) }), NOW)).toBe(false);
+  expect(isOutdated(item({ ...bank, dataAsOf: ago(49 * 60) }), NOW)).toBe(true);
 });
