@@ -70,3 +70,13 @@ needs relinking.
   see "This site is private for now" and can't store or fetch anything.
 - Plaid: syncing linked accounts works from any domain. If you link a new bank that uses OAuth,
   add your site's address under Allowed redirect URIs in the Plaid dashboard.
+
+## Daily updates (optional)
+
+A second, private Worker can read your linked accounts once a day (03:30 UTC), so your history has a real point even when you don't open the app. Read [what it gives up](security.md#plaid-relay-and-price-proxy-m2) first, and turn on two-factor sign-in for Cloudflare.
+
+1. `bun run deploy api` and `bun run deploy site` if they're older than this feature.
+2. `bun run deploy daily`, then `bun run deploy daily-code`. The second makes a new key, saves it as the Worker's secret and copies it to your clipboard.
+3. In the app: Accounts → Daily updates → paste → **Turn on**. Then copy something else, to clear the clipboard.
+
+It fits the free plan: one schedule of ten short runs a night (one connection each, to stay inside the plan's 10 ms of CPU per run), at most 40 requests to Plaid, and about 20 KV writes.

@@ -1,6 +1,8 @@
 // Calls to our API Worker. The Plaid relay forwards each request to Plaid and stores nothing;
 // the price proxy only ever sees ticker symbols (shared, cached, public data).
 
+import type { EncryptedDoc } from "../core/crypto/aead";
+import type { DailyBox } from "../core/daily/daily";
 import type { FundsDoc } from "../core/lookthrough/funds";
 import { PlaidApiError, type PlaidSettings } from "../core/portfolio/plaid";
 import type { PriceBook } from "../core/portfolio/types";
@@ -89,3 +91,17 @@ export async function fetchFunds(): Promise<FundsDoc | null> {
   const doc = (await res.json()) as FundsDoc;
   return doc?.v === 1 ? doc : null;
 }
+
+/** Daily updates (see core/daily): only ciphertext goes either way. */
+export const dailyApi = {
+  async box(): Promise<DailyBox> {
+    const res = await fetch(`${API_ORIGIN}/daily`, { headers: await authHeader(), credentials: "omit", referrerPolicy: "no-referrer" });
+    if (!res.ok) throw new Error(res.status === 404 ? "Daily updates aren't set up on this site." : `Daily updates error (${res.status})`);
+    return (await res.json()) as DailyBox;
+  },
+  sendKeys: (doc: EncryptedDoc) => post("/daily/keys", doc),
+  clear: (ids: string[]) => post("/daily/clear", { ids }),
+  off: () => post("/daily/off", {}),
+};
+/** Daily updates need an account the server knows: not guest mode. */
+export const canDaily = () => usingEmulators || !!auth.currentUser;

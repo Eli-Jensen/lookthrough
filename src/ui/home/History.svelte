@@ -81,7 +81,7 @@ const sort = new TableSort<Point>(
         <div class="mt-4"><NetWorthChart {points} /></div>
         <p class="hint mt-2">
           {anyEst
-            ? "Dashed stretches are estimates: market prices applied to what you held at your last visit, for days you didn't open the app."
+            ? "Dashed stretches are estimates: market prices applied to what you held at your last visit, for days with no update. Daily updates, on the Accounts page, fill those with real numbers."
             : "One point per day you open the app. Days you skip are filled in from market prices and shown dashed."}
         </p>
       {/if}

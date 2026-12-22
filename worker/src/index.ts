@@ -1,7 +1,9 @@
-// lookthrough API Worker. Holds no user state and logs nothing. Every route (Plaid relay,
+// lookthrough API Worker. Holds no readable user state (daily.ts keeps
+// ciphertext it can't open) and logs nothing. Every route (Plaid relay,
 // prices, later SEC filings and crowd) goes through the same origin check.
 import { Hono } from "hono";
-import { denied } from "./auth";
+import { admit } from "./auth";
+import { daily } from "./daily";
 import { allowedOrigins, type Env } from "./env";
 import { history } from "./history";
 import { plaid } from "./plaid";
@@ -9,7 +11,7 @@ import { prices } from "./prices";
 
 export type { Env } from "./env";
 
-export const app = new Hono<{ Bindings: Env }>();
+export const app = new Hono<{ Bindings: Env; Variables: { uid: string } }>();
 
 app.use("*", async (c, next) => {
   const origin = c.req.header("Origin");
@@ -42,8 +44,9 @@ app.use("*", async (c, next) => {
 // Everything but /health needs an allowed sign-in (see auth.ts).
 app.use("*", async (c, next) => {
   if (c.req.path === "/health") return next();
-  const no = await denied(c.req.header("Authorization"), c.env);
-  if (no) return c.json({ error: no.error }, no.status);
+  const r = await admit(c.req.header("Authorization"), c.env);
+  if (!("uid" in r)) return c.json({ error: r.error }, r.status);
+  c.set("uid", r.uid);
   await next();
 });
 
@@ -51,6 +54,7 @@ app.get("/health", (c) => c.json({ ok: true }));
 app.route("/plaid", plaid);
 app.route("/prices", prices);
 app.route("/history", history);
+app.route("/daily", daily);
 // The owner's fund look-through file (see pipeline/funds). Behind the sign-in check above.
 app.get("/funds", async (c) => {
   const body = await c.env.DATA?.get("funds");

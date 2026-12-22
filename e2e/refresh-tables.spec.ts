@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import { axe, confirmSaved, createVault, fakePrices, unlock, watchForProblems } from "./helpers";
+import { newCode, openKeys, sealPart } from "../src/core/daily/daily";
+import { axe, confirmSaved, createVault, fakeHistory, fakePrices, unlock, watchForProblems } from "./helpers";
 
 // Refreshing linked accounts within limits, and sorting and filtering tables. Plaid is faked at
 // our relay's address; names and amounts are made up.
@@ -307,6 +308,84 @@ test("sectors: choosing one narrows the companies, and the page follows the filt
   await expect(page.getByRole("region", { name: "Companies you own" }).last().getByRole("row", { name: /ACHP/ })).toContainText("$100");
   await axe(page);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/sectors-${info.project.name}.png`, fullPage: true });
+  done();
+});
+
+test("daily updates: nights the app was closed become real points, and a missed connection an estimate", async ({ page }, info) => {
+  const done = watchForProblems(page);
+  const code = newCode();
+  const server = { keys: null as unknown, days: new Map<string, unknown>(), cleared: [] as string[] };
+  await page.route(
+    (url) => url.port === "8787" && url.pathname.startsWith("/daily"),
+    async (route) => {
+      const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*" };
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      const op = new URL(route.request().url()).pathname.slice("/daily".length);
+      const body = route.request().postDataJSON();
+      if (op === "/keys") server.keys = body;
+      if (op === "/off") server.keys = null;
+      if (op === "/clear")
+        for (const d of body.ids) {
+          server.days.delete(d);
+          server.cleared.push(d);
+        }
+      const status = server.cleared.length || server.days.size ? { at: "2026-12-25T03:30:00Z", ok: true } : null;
+      const parts = [...server.days].map(([id, doc]) => ({ id, doc }));
+      return route.fulfill({ json: op ? { ok: true } : { on: !!server.keys, status, parts, more: false }, headers });
+    },
+  );
+  await fakeHistory(page, {});
+  await openLinked(page);
+
+  const panel = page.getByRole("region", { name: "Daily updates" });
+  await panel.getByLabel("Code").fill("daily-nope");
+  await panel.getByRole("button", { name: "Turn on" }).click();
+  await expect(panel.getByRole("alert")).toContainText("That code doesn't look right");
+  await axe(page);
+  if (SHOTS) await panel.screenshot({ path: `${SHOTS}/daily-off-${info.project.name}.png` });
+  await panel.getByLabel("Code").fill(code);
+  await panel.getByRole("button", { name: "Turn on" }).click();
+  await expect(panel.getByText("The first run is tonight.")).toBeVisible();
+  const sent = await openKeys(code, server.keys as Parameters<typeof openKeys>[1]);
+  expect(sent.items.map((i) => i.itemId)).toEqual(["invest", "bank"]);
+  expect(JSON.stringify(server.keys)).not.toContain("access-sandbox");
+  await page.waitForTimeout(100);
+  await page.clock.runFor(3000); // today's own point is saved
+
+  // Two nights pass. The bank couldn't be read on the second.
+  const cash = (id: string, item: string, value: number) => ({
+    id: `plaid-${id}`,
+    name: id,
+    institution: "",
+    source: "plaid" as const,
+    type: "cash" as const,
+    taxBucket: "cash" as const,
+    asOf: "2026-12-23",
+    plaid: { itemId: item, accountId: id, type: "depository" },
+    positions: [{ id: "balance", security: { name: "Cash" }, value, fixedMix: { cash: 1 } }],
+  });
+  const save = async (id: string, itemId: string, accounts: ReturnType<typeof cash>[] | null) =>
+    server.days.set(id, await sealPart(code, id, { v: 1, d: id.slice(0, 10), itemId, accounts }));
+  await save("2026-12-23-0", "invest", [cash("tax", "invest", 7000)]);
+  await save("2026-12-23-1", "bank", [cash("chk", "bank", 500)]);
+  await save("2026-12-24-0", "invest", [cash("tax", "invest", 7100)]);
+  await save("2026-12-24-1", "bank", null);
+  await page.clock.fastForward(3 * 24 * 3600e3);
+  await unlock(page);
+  await page.getByRole("link", { name: "History" }).click();
+  await page.getByText("Show as a table").click();
+  const rows = page.getByRole("region", { name: "Net worth by day" });
+  await expect(rows.getByRole("row", { name: /Dec 23, 2026/ })).toHaveText(/Dec 23, 2026\s*\$7,500/);
+  await expect(rows.getByRole("row", { name: /Dec 24, 2026/ })).toHaveText(/Dec 24, 2026 \(est\.\)\s*\$7,900/); // last known bank: $800
+  expect(server.cleared).toHaveLength(4);
+
+  await page.getByRole("link", { name: "Accounts", exact: true }).click();
+  await expect(panel.getByText(/Last ran/)).toBeVisible();
+  await axe(page);
+  if (SHOTS) await panel.screenshot({ path: `${SHOTS}/daily-on-${info.project.name}.png` });
+  await panel.getByRole("button", { name: "Turn off" }).click();
+  await expect(panel.getByRole("button", { name: "Turn on" })).toBeVisible();
+  expect(server.keys).toBeNull();
   done();
 });
 

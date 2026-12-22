@@ -5,6 +5,7 @@ import { portfolio } from "../../lib/portfolio.svelte";
 import AccountDialog from "./AccountDialog.svelte";
 import AccountGroups from "./AccountGroups.svelte";
 import CsvImport from "./CsvImport.svelte";
+import DailyPanel from "./DailyPanel.svelte";
 import Dialog from "./Dialog.svelte";
 import ManualForm from "./ManualForm.svelte";
 import PlaidPanel from "./PlaidPanel.svelte";
@@ -46,6 +47,7 @@ const ORDER: TemplateId[] = ["investment", "tsp", "private", "crypto", "cash", "
   </section>
 
   <PlaidPanel onmessage={say} />
+  <DailyPanel onmessage={say} />
 </div>
 
 <Dialog bind:open={addOpen} title={template ? `Add: ${TEMPLATES[template].label}` : "Add an account by hand"} wide>

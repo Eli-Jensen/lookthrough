@@ -17,6 +17,7 @@ test-results/
 .wrangler/
 # deploy-time Worker config with this deployment's ids (scripts/deploy.ts)
 worker/wrangler.hosted.toml
+worker/wrangler.daily.hosted.toml
 # M0a Plaid spike output: contains REAL account data. Never commit.
 spike-output/
 # Firebase emulator logs
