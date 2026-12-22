@@ -13,6 +13,7 @@ See exactly what you own across all your accounts, compare yourself to people li
 - A target mix per asset class, with how far today's mix is from it (informational; no buy or sell advice).
 - Optional daily updates: a private scheduled Worker saves an encrypted reading each night, so history has a real point for days you don't open the app ([how, and what it gives up](docs/security.md)).
 - Look-through: your stocks by sector and your largest company exposures, counting the stocks inside your funds (from each fund's latest SEC holdings report) and TSP funds (through index funds that track the same indexes). Linked holdings are valued at today's quote when it's newer than the brokerage's.
+- Individual stocks: which of the stocks you hold directly aren't in the S&P 500 or in any fund you own, and what share of your assets they are.
 
 > Privacy by design: no real financial data ever lives in this repository. Users' data is encrypted in their own browser before it is stored anywhere.
 
@@ -53,7 +54,7 @@ bun pipeline/funds/build.ts VT VTI FZROX    # the buy-and-hold funds you can com
 bun pipeline/funds/fees.ts                  # expense ratios of every US fund (about 400 MB of downloads)
 ```
 
-The first run looks up each company's SEC industry code, which takes a few minutes; downloads are cached in `pipeline/funds/raw/`. The output is gitignored because a list of funds can say what someone holds; the app loads the whole file at once, so the host never learns which funds a user looks at.
+The first run looks up each company's SEC industry code, which takes a few minutes; downloads are cached in `pipeline/funds/raw/`. Reports rarely give tickers, so companies are matched by name and ISIN; the few hundred left over are looked up on [OpenFIGI](https://www.openfigi.com), which is sent only ISINs from the reports. The output is gitignored because a list of funds can say what someone holds; the app loads the whole file at once, so the host never learns which funds a user looks at.
 
 ## License
 
