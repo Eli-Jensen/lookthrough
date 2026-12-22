@@ -1,6 +1,7 @@
 // Turns Plaid API responses into Accounts, and runs a sync over every linked Item.
 // The network call is injected (the browser goes through our stateless relay), so this file is pure.
 
+import { logPull } from "./refresh";
 import type { Account, AccountType, Position, PriceBook, TaxBucket } from "./types";
 import { normalizeTicker } from "./types";
 
@@ -17,6 +18,12 @@ export interface PlaidItem {
   /** Products Plaid says this Item has (from the last sync). */
   products?: string[];
   lastSync?: string;
+  /** When Plaid last got data from the institution, by its own account (newer than this = nothing new). */
+  dataAsOf?: string;
+  /** Times new numbers were asked for in the last day (see refresh.ts). */
+  pulls?: string[];
+  /** Why the last such request failed, if it did. */
+  pullError?: { code: string; at: string };
   /** Holdings were requested to refresh after linking (done once). */
   refreshed?: boolean;
   error?: { code: string; message: string };
@@ -82,6 +89,9 @@ export interface AccountsResponse {
 export interface HoldingsResponse extends AccountsResponse {
   holdings: PHolding[];
   securities: PSecurity[];
+}
+interface ItemResponse {
+  status?: Partial<Record<"investments" | "transactions", { last_successful_update?: string | null } | null>> | null;
 }
 export interface LiabilitiesResponse extends AccountsResponse {
   liabilities: {
@@ -272,14 +282,31 @@ export const friendly = (code: string, fallback: string) => FRIENDLY[code] ?? fa
 /**
  * Sync every Item: accounts + holdings (if the Item has Investments) + liabilities (if it has
  * Liabilities). One Item failing never stops the others; its last good accounts are kept.
+ * Items in `pull` first have Plaid get new numbers from the institution (the caller logs it).
  */
-export async function syncAll(call: PlaidCall, items: PlaidItem[], previous: Account[], on: string): Promise<SyncResult> {
+export async function syncAll(
+  call: PlaidCall,
+  items: PlaidItem[],
+  previous: Account[],
+  on: string,
+  pull: ReadonlySet<string> = new Set(),
+): Promise<SyncResult> {
   const out: Account[] = [];
   const errors: SyncResult["errors"] = [];
   const nextItems: PlaidItem[] = [];
-  for (const it of items) {
+  for (const stored of items) {
+    let it = stored;
     const body = { access_token: it.accessToken };
+    const askForNew = async () => {
+      try {
+        await call("investments_refresh", body);
+        it = { ...it, pullError: undefined };
+      } catch (e) {
+        it = { ...it, pullError: { code: e instanceof PlaidApiError ? e.code : "NETWORK", at: new Date().toISOString() } };
+      }
+    };
     try {
+      if (pull.has(it.itemId)) await askForNew();
       const acc = await call<AccountsResponse>("accounts_get", body);
       const products = [...new Set([...(acc.item.products ?? []), ...(acc.item.consented_products ?? [])])];
       let holdings: HoldingsResponse | undefined;
@@ -294,8 +321,11 @@ export async function syncAll(call: PlaidCall, items: PlaidItem[], previous: Acc
         }
         // Some institutions send nothing until asked once (seen with Fidelity in testing).
         if (!it.refreshed && (!holdings || holdings.holdings.length === 0)) {
-          await call("investments_refresh", body).catch(() => {});
-          it.refreshed = true;
+          it = { ...it, refreshed: true };
+          if (!pull.has(it.itemId)) {
+            it = logPull(it, Date.now());
+            await askForNew();
+          }
         }
       }
       if (products.includes("liabilities")) {
@@ -305,6 +335,12 @@ export async function syncAll(call: PlaidCall, items: PlaidItem[], previous: Acc
           if (!(e instanceof PlaidApiError)) throw e; // a missing liabilities product shouldn't hide balances
         }
       }
+      // When Plaid itself last reached the institution. Nice to know, never worth failing over.
+      const status = (await call<ItemResponse>("item_get", body).catch(() => null))?.status;
+      const dataAsOf = [status?.investments, status?.transactions]
+        .flatMap((x) => x?.last_successful_update ?? [])
+        .sort()
+        .at(-1);
       out.push(...mapItem({ item: { ...it, products }, accounts: acc.accounts, holdings, liabilities, on }));
       nextItems.push({
         ...it,
@@ -312,6 +348,7 @@ export async function syncAll(call: PlaidCall, items: PlaidItem[], previous: Acc
         institutionId: acc.item.institution_id ?? it.institutionId,
         products,
         lastSync: new Date().toISOString(),
+        dataAsOf: dataAsOf ?? it.dataAsOf,
         error: notes.length ? { code: notes[0], message: friendly(notes[0], notes[0]) } : undefined,
       });
     } catch (e) {

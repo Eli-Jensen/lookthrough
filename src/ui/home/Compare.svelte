@@ -1,21 +1,22 @@
 <script lang="ts">
 // Your portfolio next to "buy one broad fund and hold it": asset classes, sectors, companies.
-import { BENCHMARKS, type Benchmark, compare, type Diff } from "../../core/lookthrough/compare";
-import { lookThrough } from "../../core/lookthrough/exposure";
+import { BENCHMARKS, type Benchmark, type CompanyDiff, compare, type Diff } from "../../core/lookthrough/compare";
 import { expenseRatio } from "../../core/lookthrough/fees";
-import { SECTOR_LABELS } from "../../core/lookthrough/sectors";
-import { CLASS_LABELS } from "../../core/portfolio/types";
+import { SECTOR_LABELS, type Sector } from "../../core/lookthrough/sectors";
+import { type AssetClass, CLASS_LABELS } from "../../core/portfolio/types";
+import type { Column } from "../../core/table/sort";
 import { date, feePct, pct, points } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
+import { type AnySort, TableSort } from "../../lib/table.svelte";
+import SortBar from "./SortBar.svelte";
+import SortHead from "./SortHead.svelte";
 
 const offered = $derived(BENCHMARKS.filter((b) => portfolio.funds?.funds[b.ticker]));
 let picked = $state<Benchmark>("VT");
 const bench = $derived(offered.find((b) => b.ticker === picked) ?? offered[0]);
 const fund = $derived(bench ? portfolio.funds?.funds[bench.ticker] : undefined);
 
-// Every company, not just the ones listed on the page, so a small holding isn't read as none.
-const everything = $derived(lookThrough(portfolio.view, portfolio.rules, portfolio.funds, Number.POSITIVE_INFINITY));
-const c = $derived(bench && fund ? compare(portfolio.summary, everything, bench.ticker, fund) : null);
+const c = $derived(bench && fund ? compare(portfolio.shownSummary, portfolio.shownLook, bench.ticker, fund) : null);
 
 const known = $derived(c?.sectors.filter((x) => x.key !== "unknown") ?? []);
 const most = $derived([...known].sort((a, b) => b.diff - a.diff)[0]);
@@ -23,6 +24,16 @@ const least = $derived([...known].sort((a, b) => a.diff - b.diff)[0]);
 const top = $derived(Math.max(0.01, ...(c?.sectors.flatMap((x) => [x.mine, x.theirs]) ?? [])));
 const fee = $derived(bench ? expenseRatio(bench.ticker, portfolio.funds) : undefined);
 const share = (n: number) => pct(n, 1);
+
+const columns = <D extends Diff<unknown>>(label: string, name: (d: D) => string): Column<D>[] => [
+  { id: "name", label, kind: "text", get: name },
+  { id: "mine", label: "You", kind: "number", get: (d) => d.mine },
+  { id: "theirs", label: "The fund", kind: "number", get: (d) => d.theirs },
+  { id: "diff", label: "Points", kind: "number", get: (d) => d.diff },
+];
+const bySector = new TableSort(columns("Sector", (d: Diff<Sector>) => SECTOR_LABELS[d.key]));
+const byClass = new TableSort(columns("Class", (d: Diff<AssetClass>) => CLASS_LABELS[d.key]));
+const byCompany = new TableSort<CompanyDiff>(columns("Company", (d: CompanyDiff) => d.ticker ?? d.name));
 </script>
 
 {#snippet numbers(d: Diff<unknown>)}
@@ -31,14 +42,14 @@ const share = (n: number) => pct(n, 1);
   <td class="py-2 text-right font-medium tabular-nums">{points(d.diff)}</td>
 {/snippet}
 
-{#snippet head(first: string, bars: boolean)}
+{#snippet head(sort: AnySort, bars: boolean)}
   <thead class="text-left text-muted">
     <tr>
-      <th scope="col" class="pb-1.5 font-medium">{first}</th>
-      {#if bars}<th scope="col" class="hidden w-1/3 pb-1.5 font-medium sm:table-cell"><span class="sr-only">Bar</span></th>{/if}
-      <th scope="col" class="pb-1.5 pr-3 text-right font-medium">You</th>
-      <th scope="col" class="pb-1.5 pr-3 text-right font-medium">{bench?.ticker}</th>
-      <th scope="col" class="pb-1.5 text-right font-medium">Points</th>
+      <SortHead {sort} id="name" />
+      {#if bars}<th scope="col" class="hidden w-1/3 font-medium sm:table-cell"><span class="sr-only">Bar</span></th>{/if}
+      <SortHead {sort} id="mine" right class="pr-3" />
+      <SortHead {sort} id="theirs" right class="pr-3">{bench?.ticker}</SortHead>
+      <SortHead {sort} id="diff" right />
     </tr>
   </thead>
 {/snippet}
@@ -71,11 +82,12 @@ const share = (n: number) => pct(n, 1);
     </p>
 
     <h3 class="mt-6 font-semibold">Sectors, as a share of stocks</h3>
-    <table class="mt-2 w-full text-sm">
+    <SortBar sort={bySector} what="the sector comparison" />
+<table class="mt-2 w-full text-sm">
       <caption class="sr-only">Your stocks by sector compared with {bench.ticker}</caption>
-      {@render head("Sector", true)}
+      {@render head(bySector, true)}
       <tbody>
-        {#each c.sectors as d (d.key)}
+        {#each bySector.apply(c.sectors) as d (d.key)}
           <tr class="border-t border-line">
             <th scope="row" class="py-2 pr-3 text-left font-normal">{SECTOR_LABELS[d.key]}</th>
             <td class="hidden py-2 pr-4 sm:table-cell" aria-hidden="true">
@@ -94,11 +106,12 @@ const share = (n: number) => pct(n, 1);
     <div class="mt-6 grid gap-x-10 gap-y-6 lg:grid-cols-2">
       <div>
         <h3 class="font-semibold">Everything you own, as a share of assets</h3>
-        <table class="mt-2 w-full text-sm">
+        <SortBar sort={byClass} what="the class comparison" />
+<table class="mt-2 w-full text-sm">
           <caption class="sr-only">Your assets by class compared with {bench.ticker}</caption>
-          {@render head("Class", false)}
+          {@render head(byClass, false)}
           <tbody>
-            {#each c.classes as d (d.key)}
+            {#each byClass.apply(c.classes) as d (d.key)}
               <tr class="border-t border-line">
                 <th scope="row" class="py-2 pr-3 text-left font-normal">{CLASS_LABELS[d.key]}</th>
                 {@render numbers(d)}
@@ -110,11 +123,12 @@ const share = (n: number) => pct(n, 1);
       {#if c.companies.length}
         <div>
           <h3 class="font-semibold">Biggest company differences, as a share of stocks</h3>
-          <table class="mt-2 w-full text-sm">
+          <SortBar sort={byCompany} what="the company comparison" />
+<table class="mt-2 w-full text-sm">
             <caption class="sr-only">Companies whose share differs most from {bench.ticker}</caption>
-            {@render head("Company", false)}
+            {@render head(byCompany, false)}
             <tbody>
-              {#each c.companies as d (d.key)}
+              {#each byCompany.apply(c.companies) as d (d.key)}
                 <tr class="border-t border-line">
                   <th scope="row" class="py-2 pr-3 text-left font-normal wrap-anywhere" title={d.name}>{d.ticker ?? d.name}</th>
                   {@render numbers(d)}

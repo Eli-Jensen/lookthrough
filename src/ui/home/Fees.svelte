@@ -1,16 +1,29 @@
 <script lang="ts">
 // What your funds charge per year, from their expense ratios.
 import { BENCHMARKS } from "../../core/lookthrough/compare";
-import { expenseRatio, feeReport } from "../../core/lookthrough/fees";
+import { expenseRatio, type FeeRow, feeReport } from "../../core/lookthrough/fees";
 import { feePct, money, money0, pct } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
+import { TableSort } from "../../lib/table.svelte";
+import SortBar from "./SortBar.svelte";
+import SortHead from "./SortHead.svelte";
 
-const r = $derived(feeReport(portfolio.view, portfolio.rules, portfolio.funds));
+const r = $derived(feeReport(portfolio.shown, portfolio.rules, portfolio.funds));
 const others = $derived(
   BENCHMARKS.flatMap((b) => {
     const ratio = expenseRatio(b.ticker, portfolio.funds);
     return ratio === undefined ? [] : [`${b.ticker} ${money0(r.value * ratio)}`];
   }),
+);
+const sort = new TableSort<FeeRow>(
+  [
+    { id: "fund", label: "Fund", kind: "text", get: (f) => f.label },
+    { id: "value", label: "You hold", kind: "number", get: (f) => f.value },
+    { id: "fee", label: "Fee", kind: "number", get: (f) => f.ratio },
+    { id: "cost", label: "A year", kind: "number", get: (f) => f.cost },
+    { id: "share", label: "Of total", kind: "number", get: (f) => f.cost },
+  ],
+  [{ id: "cost", dir: "desc" }],
 );
 </script>
 
@@ -28,19 +41,20 @@ const others = $derived(
       </p>
       <details class="mt-4">
         <summary class="min-h-11 cursor-pointer content-center text-sm font-medium">Show each fund</summary>
+        <SortBar {sort} what="fund fees" />
         <table class="mt-1 w-full text-sm">
-          <caption class="sr-only">Yearly cost of each fund, highest first</caption>
+          <caption class="sr-only">Yearly cost of each fund</caption>
           <thead class="text-left text-muted">
             <tr>
-              <th scope="col" class="pb-1.5 font-medium">Fund</th>
-              <th scope="col" class="hidden pb-1.5 pr-3 text-right font-medium sm:table-cell">You hold</th>
-              <th scope="col" class="pb-1.5 pr-3 text-right font-medium">Fee</th>
-              <th scope="col" class="pb-1.5 pr-3 text-right font-medium">A year</th>
-              <th scope="col" class="pb-1.5 text-right font-medium">Of total</th>
+              <SortHead {sort} id="fund" />
+              <SortHead {sort} id="value" right class="hidden pr-3 sm:table-cell" />
+              <SortHead {sort} id="fee" right class="pr-3" />
+              <SortHead {sort} id="cost" right class="pr-3" />
+              <SortHead {sort} id="share" right />
             </tr>
           </thead>
           <tbody>
-            {#each r.rows as f (f.key)}
+            {#each sort.apply(r.rows) as f (f.key)}
               <tr class="border-t border-line">
                 <th scope="row" class="py-2 pr-3 text-left font-normal">
                   <span class="font-medium">{f.label}</span>

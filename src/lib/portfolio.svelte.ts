@@ -16,7 +16,8 @@ import {
 import { type LookThrough, lookThrough } from "../core/lookthrough/exposure";
 import type { FundsDoc } from "../core/lookthrough/funds";
 import { emptyRules, type Override, type Rules } from "../core/portfolio/classify";
-import { ACCOUNT_SORTS, type AccountSort, type SettingsDoc } from "../core/portfolio/groups";
+import { filterAccounts, isFiltering, noFilter, type PortfolioFilter } from "../core/portfolio/filter";
+import { accountSorts, type SettingsDoc } from "../core/portfolio/groups";
 import {
   applyManual,
   latest,
@@ -37,11 +38,15 @@ import {
   repriceLive,
   syncAll,
 } from "../core/portfolio/plaid";
+import { logPull, refreshState } from "../core/portfolio/refresh";
 import { type Summary, summarize } from "../core/portfolio/summary";
 import { checkTargets, type TargetsDoc } from "../core/portfolio/targets";
 import { type Account, isLiability, normalizeTicker, type PriceBook, type TaxBucket, today } from "../core/portfolio/types";
 import type { SecureStore } from "../core/store/secure";
+import type { SortKey } from "../core/table/sort";
 import { fetchFunds, fetchHistory, fetchPrices, plaidCall } from "./api";
+import { clock } from "./clock.svelte";
+import { listed, until } from "./format";
 import { openLink } from "./plaid-link";
 
 /** What the user changed about an account (kept apart so a Plaid sync doesn't undo it). */
@@ -84,6 +89,8 @@ class Portfolio {
   /** What's inside funds (public data, built by pipeline/funds); null until loaded or if absent. */
   funds = $state.raw<FundsDoc | null>(null);
   syncing = $state(false);
+  /** Connections being refreshed right now. */
+  refreshing = $state.raw<ReadonlySet<string>>(new Set());
   pricing = $state(false);
   /** Last sync/price problem, shown on the dashboard (not the global error banner). */
   problems = $state.raw<string[]>([]);
@@ -103,6 +110,14 @@ class Portfolio {
   }
   summary = $derived.by<Summary>(() => summarize(this.view, this.rules, today()));
   look = $derived.by<LookThrough>(() => lookThrough(this.view, this.rules, this.funds));
+
+  /** What the breakdowns are narrowed to, shared by every page that shows one. Not saved. */
+  filter = $state.raw<PortfolioFilter>(noFilter());
+  filtering = $derived(isFiltering(this.filter));
+  /** The accounts, totals and look-through (every company) after the filter. */
+  shown = $derived.by<ViewAccount[]>(() => filterAccounts(this.view, this.rules, this.filter));
+  shownSummary = $derived.by<Summary>(() => (this.filtering ? summarize(this.shown, this.rules, today()) : this.summary));
+  shownLook = $derived.by<LookThrough>(() => lookThrough(this.shown, this.rules, this.funds, Number.POSITIVE_INFINITY));
 
   async open(secure: SecureStore) {
     if (this.#secure === secure && this.loaded) return;
@@ -145,6 +160,7 @@ class Portfolio {
     this.history = emptyHistory();
     this.targets = null;
     this.settings = { v: 1 };
+    this.filter = noFilter();
     this.problems = [];
     clearTimeout(this.#recordTimer);
   }
@@ -171,10 +187,10 @@ class Portfolio {
   }
 
   /** How accounts are ordered; largest first until you choose. */
-  accountSort = $derived<AccountSort>(ACCOUNT_SORTS.find((x) => x === this.settings.accountSort) ?? "value");
+  accountSorts = $derived<SortKey[]>(accountSorts(this.settings));
 
-  async setAccountSort(accountSort: AccountSort) {
-    this.settings = { ...this.settings, accountSort };
+  async setAccountSorts(accountSorts: SortKey[]) {
+    this.settings = { ...this.settings, accountSorts };
     await this.#require().write("data/settings", this.settings);
   }
 
@@ -530,19 +546,87 @@ class Portfolio {
     await Promise.all([this.#savePlaid(), this.#saveAccounts()]);
   }
 
+  /** Read what Plaid has for every connection (free; no new numbers are asked for). */
   async sync() {
-    const s = this.plaid;
-    if (!s?.items.length || this.syncing) return;
+    await this.#syncItems(this.plaid?.items ?? [], new Set());
+  }
+
+  async #syncItems(items: PlaidItem[], pull: ReadonlySet<string>) {
+    const secure = this.#secure;
+    if (!this.plaid || !items.length || this.syncing) return;
     this.syncing = true;
+    this.refreshing = new Set(items.map((i) => i.itemId));
     try {
-      const r = await syncAll(plaidCall(s), s.items, this.stored, today());
-      this.stored = [...this.stored.filter((a) => a.source !== "plaid"), ...r.accounts];
-      this.plaid = { ...s, items: r.items };
+      const r = await syncAll(plaidCall(this.plaid), items, this.stored, today(), pull);
+      // A pull can take a minute: the vault may have been locked, or a connection removed, since.
+      if (!secure || this.#secure !== secure || !this.plaid) return;
+      const done = new Map(r.items.map((i) => [i.itemId, i]));
+      const still = new Set(this.plaid.items.map((i) => i.itemId));
+      this.stored = [
+        ...this.stored.filter((a) => a.source !== "plaid" || !done.has(a.plaid?.itemId ?? "")),
+        ...r.accounts.filter((a) => still.has(a.plaid?.itemId ?? "")),
+      ];
+      this.plaid = { ...this.plaid, items: this.plaid.items.map((i) => done.get(i.itemId) ?? i) };
       await Promise.all([this.#savePlaid(), this.#saveAccounts()]);
-      this.#problem("sync", r.errors.length ? r.errors.map((e) => `${e.institution || "A connection"}: ${e.message}`).join(" ") : null);
+      const failed = this.plaid.items.filter((i) => i.error);
+      this.#problem("sync", failed.length ? failed.map((i) => `${i.institution || "A connection"}: ${i.error!.message}`).join(" ") : null);
     } finally {
       this.syncing = false;
+      this.refreshing = new Set();
     }
+  }
+
+  /**
+   * Refresh some connections (or all of them, plus prices). Investment ones get new numbers from
+   * the institution when the limits in refresh.ts allow, else the latest Plaid has. Returns what
+   * happened, in words.
+   */
+  async refresh(itemIds?: string[]): Promise<string> {
+    if (!this.plaid || this.syncing) return "";
+    const now = Date.now();
+    const states = new Map(this.plaid.items.map((i) => [i.itemId, refreshState(i, now)]));
+    const targets = this.plaid.items.filter((i) => (!itemIds || itemIds.includes(i.itemId)) && states.get(i.itemId)!.kind !== "wait");
+    if (!itemIds) void this.refreshPrices();
+    if (!targets.length) return "Already refreshed less than a minute ago.";
+    const ids = new Set(targets.map((i) => i.itemId));
+    const pull = new Set(targets.filter((i) => states.get(i.itemId)!.kind === "pull").map((i) => i.itemId));
+    if (pull.size) {
+      this.plaid = { ...this.plaid, items: this.plaid.items.map((i) => (pull.has(i.itemId) ? logPull(i, now) : i)) };
+      await this.#savePlaid();
+    }
+    await this.#syncItems(
+      this.plaid.items.filter((i) => ids.has(i.itemId)),
+      pull,
+    );
+    if (!this.plaid) return ""; // locked meanwhile
+    clock.tick();
+
+    const after = this.plaid.items.filter((i) => ids.has(i.itemId));
+    const names = (list: PlaidItem[]) => listed(list.map((i) => i.institution || "a connection"));
+    const ok = after.filter((i) => !i.error || i.error.code === "PRODUCT_NOT_READY");
+    const failed = after.filter((i) => !ok.includes(i));
+    const refused = ok.filter((i) => pull.has(i.itemId) && i.pullError);
+    const early = ok.filter((i) => !pull.has(i.itemId) && states.get(i.itemId)!.nextPull);
+    const parts: string[] = [];
+    if (ok.length) parts.push(`Refreshed ${ok.length > 3 ? `${ok.length} connections` : names(ok)}.`);
+    if (refused.length) parts.push(`Plaid couldn't get new numbers from ${names(refused)}, so those are the latest it had.`);
+    if (early.length) {
+      const next = Math.min(...early.map((i) => states.get(i.itemId)!.nextPull!));
+      parts.push(`${names(early)} can be asked for new numbers again ${until(next, now)}; until then you see the latest Plaid has.`);
+    }
+    for (const i of failed) parts.push(`${i.institution || "A connection"}: ${i.error!.message}`);
+    return parts.join(" ");
+  }
+
+  /** The Plaid connection an account came through. */
+  itemOf(a: Account): PlaidItem | undefined {
+    return a.plaid && this.plaid?.items.find((i) => i.itemId === a.plaid!.itemId);
+  }
+
+  /** When an account's numbers are from: Plaid's last visit to the institution, else our last read. */
+  updatedAt(a: Account): string {
+    const it = this.itemOf(a);
+    return it?.dataAsOf ?? it?.lastSync ?? a.asOf;
   }
 
   /**

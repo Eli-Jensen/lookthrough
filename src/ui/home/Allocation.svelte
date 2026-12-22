@@ -2,16 +2,31 @@
 // Thin segmented bar + a list carrying each class's name, amount and share. With a target
 // mix set, the list adds Target and Difference columns (informational; no buy/sell advice).
 // Styles are set through CSSOM (style: directives), which our CSP allows; style attributes aren't.
-import { drift, hasTargets, type TargetsDoc } from "../../core/portfolio/targets";
+import { type DriftRow, drift, hasTargets, type TargetsDoc } from "../../core/portfolio/targets";
 import { ASSET_CLASSES, type AssetClass, CLASS_LABELS } from "../../core/portfolio/types";
 import { money, money0, pct } from "../../lib/format";
+import { TableSort } from "../../lib/table.svelte";
 import { CLASS_COLORS } from "./classes";
+import SortBar from "./SortBar.svelte";
+import SortHead from "./SortHead.svelte";
 
 let { byClass, total, targets = null }: { byClass: Record<AssetClass, number>; total: number; targets?: TargetsDoc | null } = $props();
 
 const parts = $derived(ASSET_CLASSES.filter((c) => byClass[c] > 0.005).map((c) => ({ c, v: byClass[c] })));
 const rows = $derived(hasTargets(targets) ? drift(byClass, total, targets.pct) : null);
 let hover = $state<AssetClass | null>(null);
+
+const sort = new TableSort<{ c: AssetClass; v: number }>([
+  { id: "class", label: "Class", kind: "text", get: (r) => CLASS_LABELS[r.c] },
+  { id: "value", label: "Amount", kind: "number", get: (r) => r.v },
+  { id: "share", label: "Share", kind: "number", get: (r) => r.v },
+]);
+const targetSort = new TableSort<DriftRow>([
+  { id: "class", label: "Class", kind: "text", get: (r) => CLASS_LABELS[r.c] },
+  { id: "now", label: "Now", kind: "number", get: (r) => r.actual },
+  { id: "target", label: "Target", kind: "number", get: (r) => r.target },
+  { id: "diff", label: "Difference", kind: "number", get: (r) => r.diff },
+]);
 
 const pts = (n: number) => (Math.abs(n) < 0.05 ? "On target" : `${n > 0 ? "+" : "−"}${Math.abs(n).toFixed(1)} pts`);
 const dollars = (n: number) => `${n > 0 ? "+" : "−"}${money0(Math.abs(n))}`;
@@ -34,18 +49,19 @@ const pct1 = (n: number) => `${n.toFixed(1)}%`;
     {/each}
   </div>
   {#if rows}
-    <table class="mt-4 w-full text-sm">
+    <div class="mt-3"><SortBar sort={targetSort} what="classes" /></div>
+    <table class="mt-1 w-full text-sm">
       <caption class="sr-only">Assets by class, against your target mix</caption>
       <thead>
         <tr class="text-left text-muted">
-          <th scope="col" class="pb-1.5 font-medium">Class</th>
-          <th scope="col" class="pb-1.5 text-right font-medium">Now</th>
-          <th scope="col" class="pb-1.5 text-right font-medium">Target</th>
-          <th scope="col" class="pb-1.5 text-right font-medium">Difference</th>
+          <SortHead sort={targetSort} id="class" />
+          <SortHead sort={targetSort} id="now" right />
+          <SortHead sort={targetSort} id="target" right />
+          <SortHead sort={targetSort} id="diff" right />
         </tr>
       </thead>
       <tbody>
-        {#each rows as r (r.c)}
+        {#each targetSort.apply(rows) as r (r.c)}
           <tr
             class="border-t border-line"
             class:bg-paper={hover === r.c}
@@ -67,15 +83,16 @@ const pct1 = (n: number) => `${n.toFixed(1)}%`;
       </tbody>
     </table>
   {:else}
-    <table class="mt-4 w-full text-sm">
+    <div class="mt-3"><SortBar {sort} what="classes" /></div>
+    <table class="mt-1 w-full text-sm">
       <caption class="sr-only">Assets by class</caption>
-      <thead class="sr-only">
-        <tr><th scope="col">Class</th><th scope="col">Amount</th><th scope="col">Share of assets</th></tr>
+      <thead class="text-left text-muted">
+        <tr><SortHead {sort} id="class" /><SortHead {sort} id="value" right /><SortHead {sort} id="share" right /></tr>
       </thead>
       <tbody>
-        {#each parts as p (p.c)}
+        {#each sort.apply(parts) as p (p.c)}
           <tr
-            class="border-t border-line first:border-t-0"
+            class="border-t border-line"
             class:bg-paper={hover === p.c}
             onpointerenter={() => (hover = p.c)}
             onpointerleave={() => (hover = null)}

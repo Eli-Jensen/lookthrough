@@ -25,15 +25,25 @@ export function date(iso: string | undefined): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-export function ago(iso: string | undefined): string {
+/** Pass clock.now to have it count up on screen. */
+export function ago(iso: string | undefined, now = Date.now()): string {
   if (!iso) return "never";
-  const mins = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  const mins = Math.round((now - Date.parse(iso)) / 60000);
   if (mins < 1) return "just now";
   if (mins < 60) return `${mins} min ago`;
   const h = Math.round(mins / 60);
   if (h < 36) return `${h} hr ago`;
   return date(iso);
 }
+
+/** A wait: "in 12 min", "in 3 hr". */
+export function until(at: number, now = Date.now()): string {
+  const mins = Math.max(1, Math.ceil((at - now) / 60000));
+  return mins < 60 ? `in ${mins} min` : `in ${Math.ceil(mins / 60)} hr`;
+}
+
+/** "A", "A and B", "A, B and C". */
+export const listed = (xs: string[]) => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 /** Parse what people type in money fields: "$1,234.50" → 1234.5. Empty → undefined. */
 export function parseMoney(s: string | number | null | undefined): number | undefined {

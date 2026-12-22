@@ -8,6 +8,7 @@ import CsvImport from "./CsvImport.svelte";
 import Dialog from "./Dialog.svelte";
 import ManualForm from "./ManualForm.svelte";
 import PlaidPanel from "./PlaidPanel.svelte";
+import RefreshAll from "./RefreshAll.svelte";
 
 let addOpen = $state(false);
 let template = $state<TemplateId | null>(null);
@@ -24,6 +25,7 @@ const ORDER: TemplateId[] = ["investment", "tsp", "private", "crypto", "cash", "
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h1 id="acc-title" class="text-2xl font-semibold">Accounts</h1>
       <div class="flex flex-wrap gap-2">
+        <RefreshAll />
         <button
           type="button"
           class="btn-primary"
