@@ -1,6 +1,6 @@
 <script lang="ts">
 // Above every page: numbers are being refreshed, or some are out of date. Nothing when all's well.
-import { isOutdated, refreshFailed } from "../../core/portfolio/refresh";
+import { needsRefresh, oldestFirst, refreshFailed } from "../../core/portfolio/refresh";
 import { clock } from "../../lib/clock.svelte";
 import { ago, listed } from "../../lib/format";
 import { portfolio } from "../../lib/portfolio.svelte";
@@ -9,8 +9,12 @@ import RefreshIcon from "./RefreshIcon.svelte";
 
 const items = $derived(portfolio.plaid?.items ?? []);
 const busy = $derived(items.filter((i) => portfolio.refreshing.has(i.itemId)));
-const failed = $derived(items.filter(refreshFailed));
-const old = $derived(items.filter((i) => !refreshFailed(i) && isOutdated(i, clock.now)));
+const old = $derived(
+  oldestFirst(
+    items.filter((i) => needsRefresh(i, clock.now)),
+    clock.now,
+  ),
+);
 const name = (i: { institution: string }) => i.institution || "a connection";
 </script>
 
@@ -23,16 +27,16 @@ const name = (i: { institution: string }) => i.institution || "a connection";
       </p>
       <div class="h-1 bg-line" aria-hidden="true"><div class="sweep h-full w-1/3 bg-pine"></div></div>
     </div>
-  {:else if !portfolio.starting && (failed.length || old.length)}
+  {:else if !portfolio.starting && old.length}
     <div class="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-amber bg-amber-bg px-4 py-3 text-amber">
       <div>
         <p class="font-semibold">Some numbers are out of date</p>
         <ul class="text-sm">
-          {#each failed as i (i.itemId)}
-            <li>{name(i)}: couldn't refresh, numbers from {ago(i.dataAsOf ?? i.lastSync, clock.now)}. {i.error!.message}</li>
-          {/each}
           {#each old as i (i.itemId)}
-            <li>{name(i)}: numbers from {ago(i.dataAsOf ?? i.lastSync, clock.now)}.</li>
+            {@const from = ago(i.dataAsOf ?? i.lastSync, clock.now)}
+            <li>
+              {#if refreshFailed(i)}{name(i)}: couldn't refresh, numbers from {from}. {i.error!.message}{:else}{name(i)}: numbers from {from}.{/if}
+            </li>
           {/each}
         </ul>
       </div>

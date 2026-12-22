@@ -53,6 +53,21 @@ describe("groupAccounts", () => {
     ]);
   });
 
+  test("out-of-date accounts come first, oldest at the top, unless sorted by when they were updated", () => {
+    const at: Record<string, string> = { beta: "2026-12-10", Alpha: "2026-12-05T09:00:00Z", Gamma: "2026-12-18" };
+    const order = (id: string) =>
+      names(
+        groupAccounts(
+          s,
+          [{ id, dir: "desc" }],
+          (a) => at[a.name],
+          (a) => a.name !== "Gamma",
+        )[0],
+      );
+    expect(order("value")).toEqual(["Alpha", "beta", "Gamma"]);
+    expect(order("updated")).toEqual(["Gamma", "beta", "Alpha"]);
+  });
+
   test("sorts by several columns, and by when each account was updated", () => {
     const by = (...ids: string[]) =>
       groupAccounts(
