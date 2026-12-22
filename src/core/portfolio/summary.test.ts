@@ -85,6 +85,26 @@ describe("summarize", () => {
   });
 });
 
+describe("linked accounts without holdings", () => {
+  const linked = (id: string, value: number, plaid = {}) =>
+    acct(id, [{ id: "balance", security: { name: `${id} balance`, plaidSecurityId: `balance-${id}` }, value }], {
+      plaid: { itemId: "i", accountId: id, type: "investment", holdingsShared: true, ...plaid },
+    });
+  const review = (a: Account) => summarize([a], emptyRules(), "2026-12-22").review;
+
+  test("an empty account isn't flagged", () => {
+    expect(review(linked("old 401k", 0))).toEqual([]);
+  });
+  test("one with money is, with its institution and balance", () => {
+    expect(review(linked("ira", 1110))).toMatchObject([{ reason: "no-holdings", label: "Test · ira: only a total balance", value: 1110 }]);
+  });
+  test("a balance that never arrived is still flagged", () => {
+    const [r] = review(linked("ira", 0, { balanceMissing: true }));
+    expect(r).toMatchObject({ reason: "no-holdings", label: "Test · ira: no balance or holdings" });
+    expect(r.value).toBeUndefined();
+  });
+});
+
 describe("cost basis", () => {
   test("adds up across accounts, and is dropped when any part lacks one", () => {
     const s = summarize(

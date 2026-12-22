@@ -77,6 +77,8 @@ export interface PlaidLink {
   subtype?: string;
   /** The connection shares holdings (has Plaid's Investments product). */
   holdingsShared?: boolean;
+  /** The institution sent no balance, so a total of 0 means "unknown", not "empty". */
+  balanceMissing?: boolean;
 }
 
 export interface Account {

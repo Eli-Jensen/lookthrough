@@ -154,12 +154,15 @@ export function summarize(accounts: readonly (Account & { unpriced?: string[] })
       if (same) same.value += p.value;
       else h.accounts.push({ id: a.id, name: a.name, value: p.value });
     }
-    if (isBalanceOnly(a))
+    // An empty account (an old 401(k) after a rollover) has no holdings to miss. A balance the
+    // institution didn't send also reads as 0, so that one is still flagged.
+    if (isBalanceOnly(a) && (round2(value) !== 0 || a.plaid?.balanceMissing))
       review.push({
         reason: "no-holdings",
         accountId: a.id,
         accountName: a.name,
-        label: `${a.name}: only a total balance`,
+        label: `${a.institution} · ${a.name}: ${a.plaid?.balanceMissing ? "no balance or holdings" : "only a total balance"}`,
+        value: a.plaid?.balanceMissing ? undefined : round2(value),
         detail: a.plaid?.holdingsShared
           ? "Holdings usually arrive within a few minutes of linking. Use Sync to check again."
           : "This connection shares balances but not holdings. Add holdings access (it doesn't use up a connection), or set what the balance is invested in.",
