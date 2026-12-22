@@ -70,10 +70,18 @@ export async function verifyIdToken(token: string, projectId: string, now = Math
   };
 }
 
+export type Denied = { status: 401 | 403; error: string };
+
 /** null if the request may go on, else why not (and the status to send). */
-export async function denied(authorization: string | undefined, env: Env): Promise<{ status: 401 | 403; error: string } | null> {
+export async function denied(authorization: string | undefined, env: Env): Promise<Denied | null> {
+  const r = await admit(authorization, env);
+  return "uid" in r ? null : r;
+}
+
+/** Whose request this is, or why it's refused. */
+export async function admit(authorization: string | undefined, env: Env): Promise<{ uid: string } | Denied> {
   const project = env.FIREBASE_PROJECT_ID?.trim();
-  if (project?.startsWith("demo-")) return null;
+  if (project?.startsWith("demo-")) return { uid: "demo" };
   const allowed = (env.ALLOWED_EMAILS ?? "")
     .split(",")
     .map((s) => s.trim().toLowerCase())
@@ -87,7 +95,7 @@ export async function denied(authorization: string | undefined, env: Env): Promi
   } catch {
     return { status: 401, error: "sign in again" };
   }
-  if (allowed.includes("*")) return null;
+  if (allowed.includes("*")) return { uid: who.uid };
   if (!who.email || !who.emailVerified || !allowed.includes(who.email)) return { status: 403, error: "this site is private" };
-  return null;
+  return { uid: who.uid };
 }

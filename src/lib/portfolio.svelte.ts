@@ -2,6 +2,17 @@
 // kept as one encrypted document in the vault. Everything is computed here in the browser.
 
 import {
+  type DailyBox,
+  type DailyDoc,
+  type DailyNight,
+  type DailyPart,
+  fingerprint,
+  keysFrom,
+  nights,
+  openPart,
+  sealKeys,
+} from "../core/daily/daily";
+import {
   bookAt,
   compact,
   emptyHistory,
@@ -44,7 +55,7 @@ import { checkTargets, type TargetsDoc } from "../core/portfolio/targets";
 import { type Account, isLiability, normalizeTicker, type PriceBook, type TaxBucket, today } from "../core/portfolio/types";
 import type { SecureStore } from "../core/store/secure";
 import type { SortKey } from "../core/table/sort";
-import { fetchFunds, fetchHistory, fetchPrices, plaidCall } from "./api";
+import { canDaily, dailyApi, fetchFunds, fetchHistory, fetchPrices, plaidCall } from "./api";
 import { clock } from "./clock.svelte";
 import { listed, until } from "./format";
 import { openLink } from "./plaid-link";
@@ -87,6 +98,10 @@ class Portfolio {
   history = $state.raw<HistoryDoc>(emptyHistory());
   targets = $state.raw<TargetsDoc | null>(null);
   settings = $state.raw<SettingsDoc>({ v: 1 });
+  /** Set while daily updates are on. */
+  daily = $state.raw<DailyDoc | null>(null);
+  /** When the daily Worker last ran, and whether it read everything; null until it has. */
+  dailyStatus = $state.raw<DailyBox["status"]>(null);
   /** What's inside funds (public data, built by pipeline/funds); null until loaded or if absent. */
   funds = $state.raw<FundsDoc | null>(null);
   syncing = $state(false);
@@ -125,7 +140,7 @@ class Portfolio {
   async open(secure: SecureStore) {
     if (this.#secure === secure && this.loaded) return;
     this.#secure = secure;
-    const [acc, rules, plaid, prices, history, targets, settings] = await Promise.all([
+    const [acc, rules, plaid, prices, history, targets, settings, daily] = await Promise.all([
       secure.read<AccountsDoc>("data/accounts"),
       secure.read<Rules>("data/rules"),
       secure.read<PlaidSettings>("data/plaid"),
@@ -133,6 +148,7 @@ class Portfolio {
       secure.read<HistoryDoc>("data/history"),
       secure.read<TargetsDoc>("data/targets"),
       secure.read<SettingsDoc>("data/settings"),
+      secure.read<DailyDoc>("data/daily"),
     ]);
     if (this.#secure !== secure) return; // locked while loading
     this.stored = acc?.accounts ?? [];
@@ -143,11 +159,14 @@ class Portfolio {
     this.history = history?.v === 1 ? history : emptyHistory();
     this.targets = targets?.v === 1 ? targets : null;
     this.settings = settings?.v === 1 ? settings : { v: 1 };
+    this.daily = daily?.v === 1 ? daily : null;
     this.loaded = true;
     void this.#loadFunds();
     // Fill the days since the last visit from the holdings we had then, before syncing changes them.
     this.starting = true;
     void this.#backfill()
+      // Then replace those estimates with the days the daily Worker saw.
+      .then(() => this.#takeDaily().catch(() => {}))
       .then(() => this.autoRefresh())
       .finally(() => {
         if (this.#secure === secure) this.starting = false;
@@ -168,6 +187,8 @@ class Portfolio {
     this.history = emptyHistory();
     this.targets = null;
     this.settings = { v: 1 };
+    this.daily = null;
+    this.dailyStatus = null;
     this.filter = noFilter();
     this.problems = [];
     clearTimeout(this.#recordTimer);
@@ -302,6 +323,87 @@ class Portfolio {
     const s = this.#require();
     if (this.plaid) await s.write("data/plaid", this.plaid);
     else await s.remove("data/plaid");
+    void this.#sendDaily().catch(() => {}); // tried again on the next unlock
+  }
+
+  // ---- daily updates ----------------------------------------------------------------------
+  /** Turn on with the code from `bun run deploy daily-code`. */
+  async startDaily(code: string) {
+    this.#plaidOrThrow();
+    const box = await dailyApi.box();
+    const doc: DailyDoc = { v: 1, code: code.trim(), since: new Date().toISOString() };
+    await this.#sendDaily(doc);
+    this.dailyStatus = box.status;
+  }
+
+  async stopDaily() {
+    await dailyApi.off();
+    await this.#require().remove("data/daily");
+    this.daily = null;
+    this.dailyStatus = null;
+  }
+
+  /** Give the daily Worker the current Plaid keys, encrypted, if they changed since last time. */
+  async #sendDaily(doc: DailyDoc | null = this.daily, again = false) {
+    if (!doc || !canDaily()) return;
+    if (!this.plaid?.items.length) {
+      if (this.daily) await this.stopDaily();
+      return;
+    }
+    const secure = this.#require();
+    const keys = keysFrom(this.plaid, Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const sent = await fingerprint(keys);
+    if (!again && doc.sent === sent) return;
+    await dailyApi.sendKeys(await sealKeys(doc.code, keys));
+    if (this.#secure !== secure) return;
+    this.daily = { ...doc, sent };
+    await secure.write("data/daily", this.daily);
+  }
+
+  /** Turn the days the Worker saved into history points, then clear them from the server. */
+  async #takeDaily() {
+    const secure = this.#secure;
+    const daily = this.daily;
+    if (!secure || !daily || !canDaily()) return;
+    for (let page = 0; page < 100; page++) {
+      const box = await dailyApi.box();
+      if (this.#secure !== secure) return;
+      this.dailyStatus = box.status;
+      if (!page) await this.#sendDaily(daily, !box.on);
+      const d0 = today();
+      const real = new Set(this.history.points.filter((p) => !p.est).map((p) => p.d));
+      const past = box.parts.filter((x) => x.id.slice(0, 10) < d0); // today's point comes from the app itself
+      const parts: DailyPart[] = [];
+      for (const { id, doc } of past) {
+        if (real.has(id.slice(0, 10))) continue;
+        const p = await openPart(daily.code, id, doc).catch(() => null); // from before a new code: unreadable
+        if (p) parts.push(p);
+      }
+      const seen = nights(parts, this.plaid?.items ?? []).filter((n) => n.accounts.length);
+      if (seen.length) await this.#addDays(seen, d0);
+      if (this.#secure !== secure || !past.length) return;
+      await dailyApi.clear(past.map((x) => x.id));
+      if (!box.more) return;
+    }
+  }
+
+  async #addDays(snaps: DailyNight[], d0: string) {
+    const symbols = historySymbols([...this.#wantedPrices(), ...snaps.flatMap((s) => s.accounts.flatMap(liveTickers))]);
+    // Without closes the brokerages' own prices still stand.
+    const series = symbols.length ? await fetchHistory(symbols).catch(() => ({})) : {};
+    if (!this.#secure) return;
+    const base = this.prices?.book ?? {};
+    let points = this.history.points;
+    for (const s of snaps) {
+      const book = bookAt(base, series, s.d);
+      const closes = Object.fromEntries(Object.entries(book).filter(([t]) => t in series));
+      // Connections it couldn't read keep what we last knew, and make the day an estimate.
+      const rest = this.stored.filter((a) => a.source !== "plaid" || s.missing.has(a.plaid?.itemId ?? ""));
+      const view = this.#viewOf([...s.accounts.map((a) => repriceLive(a, closes)), ...rest], book, s.d);
+      const sectors = this.funds ? lookThrough(view, this.rules, this.funds).bySector : undefined;
+      points = upsert(points, pointFrom(summarize(view, this.rules, s.d), s.d, s.missing.size > 0, sectors));
+    }
+    await this.#saveHistory(compact(points, d0));
   }
 
   // ---- manual accounts ------------------------------------------------------------------

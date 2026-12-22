@@ -1,0 +1,15 @@
+# The daily update Worker (free plan): ten short runs a night, no public address.
+# Deploy with `bun run deploy daily`; its secret DAILY_KEY comes from `bun run deploy daily-code`.
+name = "lookthrough-daily"
+main = "src/daily-job.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+# From 03:30 UTC, one connection a minute: evening in the US, after markets close, still the same date there.
+[triggers]
+crons = ["30-39 3 * * *"]
+
+# Logs stay off: it handles bank data.
+[observability]
+enabled = false

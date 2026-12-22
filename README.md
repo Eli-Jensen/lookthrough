@@ -11,6 +11,7 @@ See exactly what you own across all your accounts, compare yourself to people li
 
 - Net worth over time: a point for each day you open the app, with skipped days estimated from public closing prices (shown dashed), plus each asset class's share over time. Every chart has a table view.
 - A target mix per asset class, with how far today's mix is from it (informational; no buy or sell advice).
+- Optional daily updates: a private scheduled Worker saves an encrypted reading each night, so history has a real point for days you don't open the app ([how, and what it gives up](docs/security.md)).
 - Look-through: your stocks by sector and your largest company exposures, counting the stocks inside your funds (from each fund's latest SEC holdings report) and TSP funds (through index funds that track the same indexes). Linked holdings are valued at today's quote when it's newer than the brokerage's.
 
 > Privacy by design: no real financial data ever lives in this repository. Users' data is encrypted in their own browser before it is stored anywhere.
