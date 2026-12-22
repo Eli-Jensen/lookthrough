@@ -2,7 +2,7 @@
 // Plaid with the user's own keys. Keys and access tokens live only in the encrypted vault and
 // pass through our relay on each call; the relay stores and logs nothing.
 import { TRIAL_ITEM_CAP } from "../../core/portfolio/plaid";
-import { AUTO_PULL_AFTER_MS, PULL_EVERY_MS, PULLS_PER_DAY, refreshState } from "../../core/portfolio/refresh";
+import { AUTO_PULL_AFTER_MS, needsRefresh, oldestFirst, PULL_EVERY_MS, PULLS_PER_DAY, refreshState } from "../../core/portfolio/refresh";
 import { isBalanceOnly } from "../../core/portfolio/summary";
 import { clock } from "../../lib/clock.svelte";
 import { ago, until } from "../../lib/format";
@@ -127,9 +127,9 @@ const left = $derived(s ? TRIAL_ITEM_CAP - s.itemsCreated : TRIAL_ITEM_CAP);
       {#if s.env === "production"}· {s.itemsCreated} of {TRIAL_ITEM_CAP} free connections used{/if}
     </p>
     <ul class="mt-4 divide-y divide-line">
-      {#each s.items as it (it.itemId)}
+      {#each oldestFirst(s.items, clock.now) as it (it.itemId)}
         {@const rs = refreshState(it, clock.now)}
-        <li class="flex flex-wrap items-center justify-between gap-3 py-3">
+        <li class="flex flex-wrap items-center justify-between gap-3 py-3" class:old={needsRefresh(it, clock.now)}>
           <div>
             <p class="flex flex-wrap items-center gap-2 font-medium">{it.institution || "Connection"} <FreshTag item={it} /></p>
             <p class="hint">
@@ -224,3 +224,13 @@ const left = $derived(s ? TRIAL_ITEM_CAP - s.itemsCreated : TRIAL_ITEM_CAP);
     </button>
   </div>
 </Dialog>
+
+<style>
+/* Out of date: an amber edge, so it stands out in a list. */
+.old {
+  margin-inline: calc(var(--spacing) * -3);
+  padding-inline: calc(var(--spacing) * 3);
+  background: var(--color-amber-bg);
+  box-shadow: inset 4px 0 0 var(--color-amber);
+}
+</style>

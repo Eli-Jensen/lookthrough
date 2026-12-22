@@ -178,6 +178,7 @@ test("unlocking asks for new numbers when they're old, and shows it on every pag
   await expect(page.getByText("Some numbers are out of date")).toBeVisible();
   expect(fake.calls.filter((c) => c.endsWith("investments_refresh"))).toEqual(["invest:investments_refresh"]);
   await expect(page.getByRole("button", { name: /^Example Roth/ })).toContainText("Out of date");
+  await expect(page.getByRole("button", { name: /^Assets/ })).toContainText("4 out of date");
   await axe(page);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/outdated-accounts-${info.project.name}.png` });
   await page.getByRole("link", { name: "Holdings" }).click();

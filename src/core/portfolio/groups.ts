@@ -25,6 +25,8 @@ export interface GroupRow<A extends Account = Account> {
   kind: string;
   /** When its numbers are from (ISO date or time). */
   updated?: string;
+  /** Out of date: listed first, oldest first, whatever the sort. */
+  old?: boolean;
 }
 
 export const ACCOUNT_COLUMNS: Column<GroupRow>[] = [
@@ -56,11 +58,20 @@ export interface AccountGroup<A extends Account = Account> {
 const byName = (x: GroupRow, y: GroupRow) =>
   x.account.name.localeCompare(y.account.name, "en", { sensitivity: "base", numeric: true }) || x.account.id.localeCompare(y.account.id);
 
+/** Out-of-date accounts first, oldest first; the rest keep their order. A sort by "Last updated"
+ *  already says which end is old, so it's left alone. */
+function oldFirst<R extends GroupRow>(rows: R[], sorts: readonly SortKey[]): R[] {
+  if (sorts[0]?.id === "updated") return rows;
+  const old = rows.filter((r) => r.old).sort((x, y) => Date.parse(x.updated ?? "") - Date.parse(y.updated ?? "") || 0);
+  return [...old, ...rows.filter((r) => !r.old)];
+}
+
 /** Assets and liabilities as shares of net worth: the two add up to 100%. */
 export function groupAccounts(
   s: Pick<Summary, "accounts" | "assets" | "liabilities" | "netWorth">,
   sorts: readonly SortKey[],
   updated: (a: Account) => string | undefined = (a) => a.asOf,
+  isOld: (a: Account) => boolean = () => false,
 ): AccountGroup[] {
   const share = (signed: number) => (s.netWorth > 0 ? signed / s.netWorth : undefined);
   const group = (id: AccountGroup["id"], total: number, of: (r: AccountRow) => number): AccountGroup => {
@@ -73,8 +84,9 @@ export function groupAccounts(
         share: r.account.excluded ? undefined : share(sign * of(r)),
         kind: accountKind(r.account),
         updated: updated(r.account),
+        ...(!r.account.excluded && isOld(r.account) ? { old: true } : {}),
       }));
-    return { id, total, share: share(sign * total), rows: sortRows(rows.sort(byName), sorts, ACCOUNT_COLUMNS) };
+    return { id, total, share: share(sign * total), rows: oldFirst(sortRows(rows.sort(byName), sorts, ACCOUNT_COLUMNS), sorts) };
   };
   return [group("assets", s.assets, (r) => r.value), group("liabilities", s.liabilities, (r) => r.owed)];
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PlaidItem } from "./plaid";
-import { autoPull, isOutdated, KEPT_FOR_BUTTON, logPull, PULLS_PER_DAY, refreshState } from "./refresh";
+import { autoPull, isOutdated, KEPT_FOR_BUTTON, logPull, oldestFirst, PULLS_PER_DAY, refreshState } from "./refresh";
 
 const NOW = Date.parse("2026-12-22T18:00:00Z");
 const MIN = 60_000;
@@ -71,4 +71,12 @@ test("outdated: a day for investments, two for a bank, by the institution's date
   const bank = { products: ["transactions"] };
   expect(isOutdated(item({ ...bank, dataAsOf: ago(47 * 60) }), NOW)).toBe(false);
   expect(isOutdated(item({ ...bank, dataAsOf: ago(49 * 60) }), NOW)).toBe(true);
+});
+
+test("connections needing a refresh come first, then the oldest", () => {
+  const at = (itemId: string, hours: number, extra: Partial<PlaidItem> = {}) => item({ itemId, dataAsOf: ago(hours * 60), ...extra });
+  const failed = { error: { code: "ITEM_LOGIN_REQUIRED", message: "Sign in again", at: ago(1) } } as Partial<PlaidItem>;
+  const bank = { products: ["transactions"] };
+  const items = [at("fresh", 1), at("bank", 40, bank), at("failed", 2, failed), at("old", 30), at("oldest", 90)];
+  expect(oldestFirst(items, NOW).map((i) => i.itemId)).toEqual(["oldest", "old", "failed", "bank", "fresh"]);
 });

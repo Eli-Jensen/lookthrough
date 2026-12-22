@@ -74,5 +74,15 @@ export function isOutdated(it: PlaidItem, now: number): boolean {
 /** The last refresh failed, other than a new connection still being prepared. */
 export const refreshFailed = (it: PlaidItem) => !!it.error && it.error.code !== "PRODUCT_NOT_READY";
 
+/** Its numbers shouldn't be relied on until it's refreshed. */
+export const needsRefresh = (it: PlaidItem, now: number) => refreshFailed(it) || isOutdated(it, now);
+
+/** Ones needing a refresh first, then by age, oldest first. */
+export const oldestFirst = (items: readonly PlaidItem[], now: number): PlaidItem[] =>
+  [...items].sort(
+    (a, b) =>
+      Number(needsRefresh(b, now)) - Number(needsRefresh(a, now)) || time(a.dataAsOf ?? a.lastSync) - time(b.dataAsOf ?? b.lastSync),
+  );
+
 /** Note a pull before it's made, so closing the tab midway still counts it. */
 export const logPull = (it: PlaidItem, now: number): PlaidItem => ({ ...it, pulls: [...pullsInDay(it, now), new Date(now).toISOString()] });

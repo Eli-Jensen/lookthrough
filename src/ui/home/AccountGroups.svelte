@@ -4,7 +4,7 @@
 import { untrack } from "svelte";
 import { ACCOUNT_COLUMNS, DEFAULT_ACCOUNT_SORTS, type GroupRow, groupAccounts, hasHoldings } from "../../core/portfolio/groups";
 import { staleness } from "../../core/portfolio/manual";
-import { refreshState } from "../../core/portfolio/refresh";
+import { needsRefresh, refreshState } from "../../core/portfolio/refresh";
 import { type Account, today } from "../../core/portfolio/types";
 import { app } from "../../lib/app.svelte";
 import { clock } from "../../lib/clock.svelte";
@@ -38,6 +38,13 @@ $effect(() => {
   });
 });
 
+/** Its numbers are old: a linked account needing a refresh, or one kept by hand that's due. */
+const isOld = (a: Account) => {
+  const it = portfolio.itemOf(a);
+  if (it) return needsRefresh(it, clock.now);
+  return !!a.manual && staleness(a.manual, today()).stale;
+};
+
 const matches = (r: GroupRow) => {
   if (hideEmpty && Math.abs(r.amount) < 0.005) return false;
   const q = text.trim().toLowerCase();
@@ -45,7 +52,7 @@ const matches = (r: GroupRow) => {
 };
 // When some are hidden, each group's total is for the ones shown.
 const groups = $derived(
-  groupAccounts(portfolio.summary, sort.keys, (a) => portfolio.updatedAt(a)).flatMap((g) => {
+  groupAccounts(portfolio.summary, sort.keys, (a) => portfolio.updatedAt(a), isOld).flatMap((g) => {
     const rows = g.rows.filter(matches);
     if (!rows.length) return [];
     if (rows.length === g.rows.length) return [{ ...g, rows, of: 0 }];
@@ -101,16 +108,17 @@ async function refresh(itemId: string) {
 
 {#snippet row(r: GroupRow, liability: boolean)}
   {@const a = r.account}
-  {@const st = a.manual ? staleness(a.manual, today()) : null}
   <span class="min-w-0 flex-1">
     <span class="font-medium wrap-break-word">{a.name}</span>
     <span class="hint block">
       {what(r)}
       {#if a.excluded}· <span class="text-amber">left out of totals</span>{/if}
-      {#if st?.stale}· <span class="text-amber">update due</span>{/if}
     </span>
     <span class="hint block">
-      {updated(a)} <FreshTag item={portfolio.itemOf(a)} />
+      <span class={r.old ? "font-medium text-amber" : ""}>{updated(a)}</span>
+      {#if a.plaid}<FreshTag item={portfolio.itemOf(a)} />{:else if r.old}
+        <span class="inline-flex items-center gap-1 rounded-full bg-amber px-2 py-0.5 text-xs font-semibold text-card"><span aria-hidden="true">!</span>Update due</span>
+      {/if}
     </span>
   </span>
   <span class="flex-none text-right tabular-nums">
@@ -146,12 +154,13 @@ async function refresh(itemId: string) {
   </label>
 </div>
 <SortBar {sort} always what="accounts" />
-<p class="hint">Percentages are shares of your net worth, {money(portfolio.summary.netWorth)}.</p>
+<p class="hint">Percentages are shares of your net worth, {money(portfolio.summary.netWorth)}. Accounts that are out of date come first, oldest at the top.</p>
 
 {#if !groups.length}<p class="mt-4 text-muted">No accounts match.</p>{/if}
 {#each groups as g (g.id)}
   {@const open = !closed[g.id]}
   {@const liability = g.id === "liabilities"}
+  {@const old = g.rows.filter((r) => r.old).length}
   <div class="mt-4 rounded-xl border border-line">
     <h2 class="font-sans tracking-normal">
       <button
@@ -162,7 +171,8 @@ async function refresh(itemId: string) {
         onclick={() => (closed[g.id] = open)}
       >
         {@render chevron(open)}
-        <span class="min-w-0 flex-1 text-lg font-semibold">{LABELS[g.id]} <span class="text-sm font-normal text-muted">{g.rows.length}{g.of ? ` of ${g.of}` : ""}<span class="sr-only"> accounts</span></span></span>
+        <span class="min-w-0 flex-1 text-lg font-semibold">{LABELS[g.id]} <span class="text-sm font-normal text-muted">{g.rows.length}{g.of ? ` of ${g.of}` : ""}<span class="sr-only"> accounts</span></span>
+          {#if old}<span class="ml-1 inline-block rounded-full bg-amber px-2 py-0.5 align-middle text-xs font-semibold text-card">{old} out of date</span>{/if}</span>
         <span class="flex-none text-right tabular-nums">
           <span class="block font-semibold">{amount(g.total, liability)}</span>
           <span class="hint block font-normal">{share(g.share)}{#if g.share !== undefined}<span class="sr-only"> of net worth</span>{/if}</span>
@@ -172,7 +182,7 @@ async function refresh(itemId: string) {
     <ul id="group-{g.id}" class="divide-y divide-line px-3 sm:px-4" hidden={!open}>
       {#each g.rows as r (r.account.id)}
         {@const a = r.account}
-        <li>
+        <li class={r.old ? "-mx-3 bg-amber-bg px-3 shadow-[inset_4px_0_0_var(--color-amber)] sm:-mx-4 sm:px-4" : ""}>
           {#if hasHoldings(a)}
             {@const isOpen = !!opened[a.id]}
             <div class="flex items-center gap-1">
