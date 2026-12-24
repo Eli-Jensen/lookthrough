@@ -45,7 +45,7 @@ To host your own copy (Cloudflare Workers, Firebase; free plans, sign-in limited
 
 ### Fund look-through data
 
-The Sectors page reads `public/funds/index.json`, built from the SEC's N-PORT fund reports. The SEC requires a contact in the User-Agent, so set your own in `.env.local` first (never commit it):
+The Sectors, Individual stocks and Outside S&P 500 pages read `public/funds/index.json`, built from the SEC's N-PORT fund reports. The SEC requires a contact in the User-Agent, so set your own in `.env.local` first (never commit it):
 
 ```bash
 echo 'SEC_USER_AGENT="lookthrough personal research <you@example.com>"' >> .env.local
@@ -54,7 +54,7 @@ bun pipeline/funds/build.ts VT VTI FZROX    # the buy-and-hold funds you can com
 bun pipeline/funds/fees.ts                  # expense ratios of every US fund (about 400 MB of downloads)
 ```
 
-The first run looks up each company's SEC industry code, which takes a few minutes; downloads are cached in `pipeline/funds/raw/`. Reports rarely give tickers, so companies are matched by name and ISIN; the few hundred left over are looked up on [OpenFIGI](https://www.openfigi.com), which is sent only ISINs from the reports. The output is gitignored because a list of funds can say what someone holds; the app loads the whole file at once, so the host never learns which funds a user looks at.
+The first run looks up each company's SEC industry code, which takes a few minutes; downloads are cached in `pipeline/funds/raw/`. Reports rarely give tickers, so companies are matched by name and ISIN; the few hundred left over are looked up on [OpenFIGI](https://www.openfigi.com), which is sent only ISINs from the reports. Each run also saves the S&P 500's current members from Wikipedia. The output is gitignored because a list of funds can say what someone holds; the app loads the whole file at once, so the host never learns which funds a user looks at.
 
 ## License
 

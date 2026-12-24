@@ -23,9 +23,10 @@ import {
   stockSector,
 } from "../../src/core/lookthrough/sectors";
 import { foreignSector } from "./foreign";
-import { heldBy, initialsKey, matchIsins, openFigi, shareClasses } from "./held";
+import { goneSince, heldBy, initialsKey, matchIsins, openFigi, shareClasses } from "./held";
 import { type Nport, parseNport } from "./nport";
 import { cached, get, head, RAW, requireUserAgent } from "./sec";
+import { sp500, withClasses } from "./sp500";
 
 const OUT = join(import.meta.dir, "../../public/funds/index.json");
 /** Look up sectors for a fund's stocks down to this share of its stock weight (all of them, so
@@ -238,7 +239,18 @@ for (const t of tickers) {
 doc.stocks = { ...doc.stocks, ...stocksSeen };
 const find = (name: string) => findCompany(name)?.ticker;
 const figi = await openFigi(matchIsins(reports.values(), find).open);
-doc.held = heldBy(reports, find, figi, shareClasses(Object.values(companies)), doc.held);
+const classes = shareClasses(Object.values(companies));
+const names = { ...doc.names };
+doc.held = heldBy(reports, find, figi, classes, doc.held, names);
+doc.names = Object.fromEntries(Object.entries(names).filter(([k]) => doc.held?.[k]));
+doc.gone = [...new Set([...(doc.gone ?? []), ...goneSince(reports.values(), doc.held, figi)])].filter((k) => doc.held?.[k]).sort();
+try {
+  const members = await sp500();
+  doc.sp500 = { asOf: new Date().toISOString().slice(0, 10), tickers: withClasses(members, classes) };
+  console.log(`S&P 500: ${members.length} tickers today`);
+} catch (e) {
+  console.log(`Kept the S&P 500 list from ${doc.sp500?.asOf ?? "the index fund's report"}: ${(e as Error).message}`);
+}
 doc.built = new Date().toISOString().slice(0, 10);
 await mkdir(join(OUT, ".."), { recursive: true });
 await Bun.write(OUT, JSON.stringify(doc));

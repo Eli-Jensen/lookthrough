@@ -39,6 +39,13 @@ export interface FundsDoc {
   /** Every company the funds hold → each fund's share in it (0–1). Keyed by ticker, or by
    *  "~" and the closed-up name (nameKey) for companies with no US ticker on file. */
   held?: Record<string, Record<string, number>>;
+  /** Each company in `held` once, by the key it's listed under (`held` repeats a company for
+   *  every share class) → its name as a fund reports it. */
+  names?: Record<string, string>;
+  /** Keys of companies that have stopped trading since the reports: bought, merged or delisted. */
+  gone?: string[];
+  /** The S&P 500 on `asOf`, with every share class of its companies. */
+  sp500?: { asOf: string; tickers: string[] };
   /** Yearly expense ratio (0.0003 = 0.03%) of every US fund, by ticker, after fee waivers. */
   fees?: Record<string, number>;
 }

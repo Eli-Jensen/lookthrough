@@ -79,6 +79,15 @@ describe("stocks outside funds", () => {
     expect(r).toMatchObject({ stocks: [], total: 0, unchecked: ["ZZZF"] });
   });
 
+  test("today's index list beats the index fund's last report", () => {
+    const now = { ...doc, sp500: { asOf: "2026-12-24", tickers: ["MIDC"] } };
+    const a = [acct("a", [stock("BIGC", 100), stock("MIDC", 200)])];
+    expect(directStocks(a, a, emptyRules(), now).stocks.map((s) => [s.key, s.sp500])).toEqual([
+      ["MIDC", true],
+      ["BIGC", false],
+    ]);
+  });
+
   test("needs full lists and an S&P 500 fund", () => {
     expect(canCompare(doc)).toBe(true);
     expect(canCompare(null)).toBe(false);

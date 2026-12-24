@@ -8,16 +8,18 @@ import FreshBar from "./FreshBar.svelte";
 import History from "./History.svelte";
 import Holdings from "./Holdings.svelte";
 import IndividualStocks from "./IndividualStocks.svelte";
+import OutsideIndex from "./OutsideIndex.svelte";
 import Overview from "./Overview.svelte";
 import Review from "./Review.svelte";
 import Sectors from "./Sectors.svelte";
 
-type Section = "overview" | "holdings" | "sectors" | "stocks" | "history" | "accounts" | "review";
+type Section = "overview" | "holdings" | "sectors" | "stocks" | "outside" | "history" | "accounts" | "review";
 const SECTIONS: { id: Section; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "holdings", label: "Holdings" },
   { id: "sectors", label: "Sectors" },
   { id: "stocks", label: "Individual stocks" },
+  { id: "outside", label: "Outside S&P 500" },
   { id: "history", label: "History" },
   { id: "accounts", label: "Accounts" },
   { id: "review", label: "Review" },
@@ -77,6 +79,8 @@ const reviewCount = $derived(portfolio.summary.review.length);
   <Sectors />
 {:else if section === "stocks"}
   <IndividualStocks />
+{:else if section === "outside"}
+  <OutsideIndex />
 {:else if section === "history"}
   <History />
 {:else if section === "accounts"}

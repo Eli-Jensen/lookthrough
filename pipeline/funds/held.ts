@@ -11,6 +11,8 @@ import type { Nport, NportPosition } from "./nport";
 import { RAW } from "./sec";
 
 export type Held = Record<string, Record<string, number>>;
+/** Each company once: the key it's listed under in Held → its name. */
+export type Names = Record<string, string>;
 
 const STOCK = new Set(["EC", "EP"]);
 /** Smaller stakes are leftovers (Vanguard's total market fund reports a few dollars of Novo Nordisk). */
@@ -45,6 +47,8 @@ export function heldBy(
   tickerByIsin: Readonly<Record<string, string>>,
   classes: ReadonlyMap<string, string[]>,
   before: Held = {},
+  /** Filled in with the companies read this time. */
+  names: Names = {},
 ): Held {
   const held: Held = {};
   // Keep funds that weren't read this time.
@@ -53,6 +57,8 @@ export function heldBy(
     if (kept.length) held[k] = Object.fromEntries(kept);
   }
   const { byIsin } = matchIsins(reports.values(), find);
+  // Funds spell foreign names differently (TENCENT HLDGS, Tencent Holdings); the ISIN ties them.
+  const nameByIsin = new Map<string, string>();
   for (const [fund, r] of reports) {
     const add = (k: string, w: number) => {
       held[k] ??= {};
@@ -61,8 +67,17 @@ export function heldBy(
     for (const p of r.positions) {
       if (!STOCK.has(p.assetCat) || !(p.pct / 100 > DUST)) continue;
       const t = find(p.name) ?? (p.isin ? (byIsin.get(p.isin) ?? tickerByIsin[p.isin]) : undefined);
-      if (t) for (const c of classes.get(t) ?? [t]) add(c, p.pct / 100);
-      else if (nameKey(p.name)) add(`~${nameKey(p.name)}`, p.pct / 100);
+      if (t) {
+        const all = classes.get(t) ?? [t];
+        for (const c of all) add(c, p.pct / 100);
+        names[all[0]] ??= p.name;
+        continue;
+      }
+      if (!nameKey(p.name)) continue;
+      const k = (p.isin && nameByIsin.get(p.isin)) || `~${nameKey(p.name)}`;
+      if (p.isin) nameByIsin.set(p.isin, k);
+      add(k, p.pct / 100);
+      names[k] ??= p.name;
     }
   }
   for (const by of Object.values(held)) for (const f of Object.keys(by)) by[f] = Number(by[f].toPrecision(3));
@@ -107,5 +122,16 @@ export async function openFigi(isins: string[]): Promise<Record<string, string>>
     await Bun.write(path, JSON.stringify(known));
     if (n + 10 < ask.length) await Bun.sleep(2600);
   }
-  return Object.fromEntries(Object.entries(known).filter(([, t]) => t));
+  return known;
+}
+
+/** Keys of US companies OpenFIGI knows no ticker for: bought, delisted or otherwise gone since the report. */
+export function goneSince(reports: Iterable<Nport>, held: Held, known: Readonly<Record<string, string>>): string[] {
+  const gone = new Set<string>();
+  for (const r of reports)
+    for (const p of r.positions) {
+      const k = `~${nameKey(p.name)}`;
+      if (STOCK.has(p.assetCat) && p.isin?.startsWith("US") && known[p.isin] === "" && held[k]) gone.add(k);
+    }
+  return [...gone].sort();
 }
