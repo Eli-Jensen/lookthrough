@@ -57,6 +57,7 @@ export function isCovered(s: DirectStock, by: Against): boolean {
 export function directStocks(accounts: readonly Account[], owned: readonly Account[], rules: Rules, doc: FundsDoc): Apart {
   const held = doc.held ?? {};
   const sp = SP500.find((t) => doc.funds[t]);
+  const members = doc.sp500 ? new Set(doc.sp500.tickers) : undefined;
 
   // Your dollars in each fund on file, by the name you hold it under.
   const mine = new Map<string, Map<string, number>>();
@@ -109,7 +110,8 @@ export function directStocks(accounts: readonly Account[], owned: readonly Accou
         ticker,
         sector: stockSector(ticker, (ticker ? doc.stocks?.[ticker]?.s : undefined) ?? plaidSector(p.security.plaidSector)),
         value: p.value * share,
-        sp500: !!sp && sp in by,
+        // Today's list when there is one; the index fund's last report can be months behind.
+        sp500: members && ticker ? members.has(ticker) : !!sp && sp in by,
         mine: through,
         through: Object.values(through).reduce((t, v) => t + v, 0),
         holders: Object.keys(by).sort((x, y) => by[y] - by[x]),

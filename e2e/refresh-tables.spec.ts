@@ -435,3 +435,54 @@ test("individual stocks: which ones no fund covers, and how much they are", asyn
   await axe(page);
   done();
 });
+
+test("outside the S&P 500: direct and inside funds, added up", async ({ page }, info) => {
+  const done = watchForProblems(page);
+  await page.route("**/funds/index.json", (route) =>
+    route.fulfill({
+      json: {
+        v: 1,
+        built: "2026-12-24",
+        funds: {
+          VTI: {
+            name: "Example Total Market",
+            asOf: "2026-09-30",
+            mix: { stocks: 1, bonds: 0, cash: 0, other: 0 },
+            sectors: { tech: 1 },
+            top: [],
+            count: 3,
+          },
+        },
+        stocks: { ACHP: { s: "tech" } },
+        held: { ACHP: { VTI: 0.001 }, BIGC: { VTI: 0.5 }, "~FARAWAY": { VTI: 0.01 }, "~BOUGHT": { VTI: 0.002 } },
+        names: { ACHP: "Example Chips", BIGC: "Big Co", "~FARAWAY": "Faraway Ltd", "~BOUGHT": "Bought Co" },
+        gone: ["~BOUGHT"],
+        sp500: { asOf: "2026-12-24", tickers: ["BIGC"] },
+      },
+    }),
+  );
+  await openLinked(page);
+  await page.getByRole("link", { name: "Outside S&P 500" }).click();
+  await expect(page.getByRole("heading", { name: "Stocks outside the S&P 500" })).toBeVisible();
+
+  // $2,000 of ACHP directly, plus 0.1% + 1% of $4,000 in VTI.
+  await expect(page.getByText("$2,044.00", { exact: true })).toBeVisible();
+  await expect(page.getByText("of your assets, in 2 companies")).toBeVisible();
+  await expect(page.getByRole("row", { name: /ACHP/ })).toContainText("$2,004.00");
+  await expect(page.getByRole("row", { name: /Faraway Ltd/ })).toContainText("VTI $40.00");
+  await expect(page.getByText("Big Co")).toHaveCount(0);
+  await expect(page.getByText(/Wikipedia's list\. Fund holdings/)).toBeVisible();
+  await expect(page.getByText(/Left out: \$8\.00/)).toBeVisible();
+  await expect(page.getByText(/Not checked: VXUS/)).toBeVisible();
+  await axe(page);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/outside-${info.project.name}.png`, fullPage: true });
+
+  await page.getByLabel("Find a company").fill("faraway");
+  await expect(page.getByText(/^1 company found: \$40\.00/)).toBeVisible();
+  await expect(page.getByRole("row", { name: /ACHP/ })).toHaveCount(0);
+
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download all as CSV" }).click();
+  expect((await saved).suggestedFilename()).toBe("outside-sp500.csv");
+  done();
+});

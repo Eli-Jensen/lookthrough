@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { normalizeName } from "../../src/core/lookthrough/sectors";
-import { heldBy, initialsKey, matchIsins, shareClasses } from "./held";
+import { goneSince, heldBy, initialsKey, matchIsins, shareClasses } from "./held";
 import type { Nport, NportPosition } from "./nport";
 
 const pos = (name: string, pct: number, isin?: string, extra: Partial<NportPosition> = {}): NportPosition => ({
@@ -41,4 +41,16 @@ test("positions match by name, another fund's ISIN, then the lookup; the rest ke
     GAM: { TWO: 0.03 },
     "~DELTA": { TWO: 0.01 },
   });
+});
+
+test("each company is named once, foreign spellings meet by ISIN, and delisted ones are flagged", () => {
+  const reports = new Map([
+    ["ONE", report(pos("Acme Corp", 5, "US1"), pos("Tencent Holdings", 2, "KY1", { country: "CN" }), pos("Bought Co", 1, "US7"))],
+    ["TWO", report(pos("TENCENT HLDGS", 3, "KY1", { country: "CN" }))],
+  ]);
+  const names = {};
+  const held = heldBy(reports, find, { US7: "" }, new Map([["ACME.A", ["ACME.A", "ACME.B"]]]), {}, names);
+  expect(names).toEqual({ "ACME.A": "Acme Corp", "~TENCENTHOLDINGS": "Tencent Holdings", "~BOUGHT": "Bought Co" });
+  expect(held["~TENCENTHOLDINGS"]).toEqual({ ONE: 0.02, TWO: 0.03 });
+  expect(goneSince(reports.values(), held, { US7: "" })).toEqual(["~BOUGHT"]);
 });
